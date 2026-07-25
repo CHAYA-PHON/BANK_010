@@ -843,8 +843,50 @@ export default function App() {
       console.error("Error saving transaction to Firestore:", err);
     }
 
-    // Auto-repay/adjust debt if linked
-    if (newTx.debtId) {
+    // Auto-repay/adjust debt if linked (supports multiple debts or single debt)
+    if (newTx.debtPaymentsBreakdown && newTx.debtPaymentsBreakdown.length > 0) {
+      let currentDebtsList = [...debts];
+      let currentPaymentsList = [...debtPayments];
+
+      for (let i = 0; i < newTx.debtPaymentsBreakdown.length; i++) {
+        const item = newTx.debtPaymentsBreakdown[i];
+        const targetDebt = currentDebtsList.find((d) => d.id === item.debtId);
+        if (targetDebt) {
+          const paidAmount = item.amount;
+          const newRemaining = Math.max(0, targetDebt.remainingAmount - paidAmount);
+          const isPaid = newRemaining <= 0;
+          const updatedDebt: Debt = {
+            ...targetDebt,
+            remainingAmount: newRemaining,
+            status: isPaid ? "paid" : "active",
+          };
+
+          currentDebtsList = currentDebtsList.map((d) => (d.id === targetDebt.id ? updatedDebt : d));
+
+          const payment: DebtPayment = {
+            id: "pay-tx-" + Date.now() + "-" + i + "-" + Math.random().toString(36).substring(2, 6),
+            debtId: item.debtId,
+            amount: paidAmount,
+            walletId: newTx.walletId || "",
+            date: newTx.date,
+            note: newTx.note || `ชำระหนี้ผ่านรายการบันทึก: ${targetDebt.description || targetDebt.creditorDebtorName}`,
+            createdAt: new Date().toISOString(),
+          };
+
+          currentPaymentsList = [payment, ...currentPaymentsList];
+
+          try {
+            await setDoc(doc(db, "users", userDocId, "debts", targetDebt.id), cleanObjectForFirestore(updatedDebt));
+            await setDoc(doc(db, "users", userDocId, "debt_payments", payment.id), cleanObjectForFirestore(payment));
+          } catch (err) {
+            console.error("Error updating debt payment breakdown from transaction:", err);
+          }
+        }
+      }
+
+      saveDebts(currentDebtsList);
+      saveDebtPayments(currentPaymentsList);
+    } else if (newTx.debtId) {
       const targetDebt = debts.find((d) => d.id === newTx.debtId);
       if (targetDebt) {
         const paidAmount = newTx.amount;

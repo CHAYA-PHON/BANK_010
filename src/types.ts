@@ -14,6 +14,7 @@ export interface Transaction {
   walletId?: string; // For expense/income/transfer (source)
   toWalletId?: string; // For transfer (destination)
   debtId?: string; // Optional field to link with a debt
+  debtPaymentsBreakdown?: { debtId: string; amount: number }[]; // Optional list of multi-debt payments
 }
 
 export interface Wallet {
@@ -44,7 +45,10 @@ export interface MonthlyGoal {
 export interface Debt {
   id: string;
   type: "borrowed" | "lent"; // "borrowed" = เราเป็นหนี้เขา, "lent" = เขาเป็นหนี้เรา
-  creditorDebtorName: string; // ชื่อเจ้าหนี้ / ลูกหนี้
+  creditorDebtorName: string; // ชื่อเจ้าหนี้ / ลูกหนี้ (หรือชื่อกลุ่มหลัก)
+  category?: string; // ประเภทหนี้สิน เช่น สินเชื่อส่วนบุคคล, บัตรเครดิต, บ้านและที่ดิน, ประกัน, อาหาร, ยานพาหนะ, ยืมบุคคล ฯลฯ
+  lenderName?: string; // ชื่อเจ้าหนี้ (บุคคล/ธนาคาร)
+  borrowerName?: string; // ชื่อลูกหนี้
   amount: number; // ยอดกู้ยืมเริ่มต้น
   remainingAmount: number; // ยอดหนี้ที่ค้างอยู่
   description?: string;
@@ -52,6 +56,25 @@ export interface Debt {
   status: "active" | "paid";
   createdAt: string;
 }
+
+export interface DebtCategoryOption {
+  id: string;
+  name: string;
+  iconName: string;
+}
+
+export const DEBT_CATEGORIES: DebtCategoryOption[] = [
+  { id: "personal_loan", name: "สินเชื่อส่วนบุคคล / สินเชื่อธนาคาร", iconName: "Landmark" },
+  { id: "credit_card", name: "บัตรเครดิต / บัตรกดเงินสด", iconName: "CreditCard" },
+  { id: "housing", name: "บ้านและที่ดิน / คอนโด", iconName: "Home" },
+  { id: "vehicle", name: "ยานพาหนะ (รถยนต์/มอเตอร์ไซค์)", iconName: "Car" },
+  { id: "insurance", name: "ประกันภัย / ประกันชีวิต", iconName: "ShieldCheck" },
+  { id: "food_supplies", name: "อาหาร / ค่าน้ำค่าไฟ / อุปโภคบริโภค", iconName: "Utensils" },
+  { id: "personal_friend", name: "ยืมบุคคล / ญาติมิตร / เพื่อน", iconName: "User" },
+  { id: "education", name: "กู้ยืมเพื่อการศึกษา (กยศ./กรอ.)", iconName: "GraduationCap" },
+  { id: "installment", name: "ผ่อนชำระสินค้า / อิเล็กทรอนิกส์", iconName: "ShoppingBag" },
+  { id: "other", name: "อื่นๆ", iconName: "Tag" },
+];
 
 export interface DebtPayment {
   id: string;

@@ -1,5 +1,5 @@
-import { useState, useEffect, FormEvent } from "react";
-import { CATEGORIES, Transaction, TransactionType, Wallet, Debt } from "../types";
+import { useState, useEffect, useMemo, FormEvent } from "react";
+import { CATEGORIES, DEBT_CATEGORIES, Transaction, TransactionType, Wallet, Debt } from "../types";
 import { Plus, Check, ImageIcon, X, HelpCircle, Calendar, DollarSign, Edit, ArrowRightLeft, Calculator, Delete } from "lucide-react";
 
 interface TransactionFormProps {
@@ -38,10 +38,14 @@ export default function TransactionForm({
   const [walletId, setWalletId] = useState<string>("");
   const [toWalletId, setToWalletId] = useState<string>("");
   const [selectedDebtId, setSelectedDebtId] = useState<string>("");
+  const [selectedDebtIds, setSelectedDebtIds] = useState<string[]>([]);
+  const [debtAllocations, setDebtAllocations] = useState<Record<string, string>>({});
+  const [debtGroupFilter, setDebtGroupFilter] = useState<string>("all");
 
   // States for Debt Creation inside TransactionForm
   const [debtType, setDebtType] = useState<"borrowed" | "lent">("borrowed");
   const [creditorDebtorName, setCreditorDebtorName] = useState<string>("");
+  const [debtCategory, setDebtCategory] = useState<string>("สินเชื่อส่วนบุคคล / สินเชื่อธนาคาร");
   const [dueDate, setDueDate] = useState<string>("");
   const [linkToWallet, setLinkToWallet] = useState<boolean>(true);
 
@@ -155,6 +159,139 @@ export default function TransactionForm({
     }
   }, [initialData, wallets]);
 
+  // Compute Active Debts and Group them by Creditor/Debtor Group for repayment selection
+  const activeDebtsForRepayment = useMemo(() => {
+    return debts.filter((d) => {
+      if (type === "expense") return d.type === "borrowed" && d.status === "active";
+      if (type === "income") return d.type === "lent" && d.status === "active";
+      return false;
+    });
+  }, [debts, type]);
+
+  const groupedDebtsForRepayment = useMemo<Record<string, Debt[]>>(() => {
+    const map: Record<string, Debt[]> = {};
+    activeDebtsForRepayment.forEach((d) => {
+      let key = "";
+      if (d.type === "borrowed") {
+        key = (d.lenderName || d.creditorDebtorName || "เจ้าหนี้ทั่วไป").trim();
+      } else {
+        key = (d.borrowerName || d.creditorDebtorName || "ลูกหนี้ทั่วไป").trim();
+      }
+      if (!map[key]) map[key] = [];
+      map[key].push(d);
+    });
+    return map;
+  }, [activeDebtsForRepayment]);
+
+  // Helper functions for multi-debt selection and allocation
+  const toggleDebtSelection = (d: Debt) => {
+    let updatedIds: string[];
+    const updatedAllocations = { ...debtAllocations };
+
+    if (selectedDebtIds.includes(d.id)) {
+      updatedIds = selectedDebtIds.filter((id) => id !== d.id);
+      delete updatedAllocations[d.id];
+    } else {
+      updatedIds = [...selectedDebtIds, d.id];
+      if (!updatedAllocations[d.id]) {
+        updatedAllocations[d.id] = d.remainingAmount.toString();
+      }
+    }
+
+    setSelectedDebtIds(updatedIds);
+    setDebtAllocations(updatedAllocations);
+
+    const newTotal = updatedIds.reduce((sum, id) => {
+      const val = parseFloat(updatedAllocations[id]);
+      return sum + (isNaN(val) ? 0 : val);
+    }, 0);
+
+    if (newTotal > 0) {
+      setAmount(newTotal.toString());
+    }
+
+    if (updatedIds.length === 1) {
+      const single = debts.find((item) => item.id === updatedIds[0]);
+      if (single) {
+        setMerchantName(
+          type === "expense"
+            ? `ชำระหนี้คืนแก่ ${single.creditorDebtorName} (${single.category || "หนี้สิน"})`
+            : `รับชำระหนี้คืนจาก ${single.creditorDebtorName} (${single.category || "หนี้สิน"})`
+        );
+      }
+    } else if (updatedIds.length > 1) {
+      setMerchantName(
+        type === "expense"
+          ? `ชำระหนี้รวม ${updatedIds.length} รายการ`
+          : `รับชำระหนี้รวม ${updatedIds.length} รายการ`
+      );
+    }
+  };
+
+  const toggleSelectAllInGroup = (groupName: string, groupItems: Debt[]) => {
+    const groupIds = groupItems.map((g) => g.id);
+    const allGroupSelected = groupIds.every((id) => selectedDebtIds.includes(id));
+
+    let updatedIds: string[];
+    const updatedAllocations = { ...debtAllocations };
+
+    if (allGroupSelected) {
+      updatedIds = selectedDebtIds.filter((id) => !groupIds.includes(id));
+      groupIds.forEach((id) => delete updatedAllocations[id]);
+    } else {
+      const newIdsToAdd = groupIds.filter((id) => !selectedDebtIds.includes(id));
+      updatedIds = [...selectedDebtIds, ...newIdsToAdd];
+      groupItems.forEach((item) => {
+        if (!updatedAllocations[item.id]) {
+          updatedAllocations[item.id] = item.remainingAmount.toString();
+        }
+      });
+    }
+
+    setSelectedDebtIds(updatedIds);
+    setDebtAllocations(updatedAllocations);
+
+    const newTotal = updatedIds.reduce((sum, id) => {
+      const val = parseFloat(updatedAllocations[id]);
+      return sum + (isNaN(val) ? 0 : val);
+    }, 0);
+
+    if (newTotal > 0) {
+      setAmount(newTotal.toString());
+    }
+
+    if (updatedIds.length === 1) {
+      const single = debts.find((item) => item.id === updatedIds[0]);
+      if (single) {
+        setMerchantName(
+          type === "expense"
+            ? `ชำระหนี้คืนแก่ ${single.creditorDebtorName} (${single.category || "หนี้สิน"})`
+            : `รับชำระหนี้คืนจาก ${single.creditorDebtorName} (${single.category || "หนี้สิน"})`
+        );
+      }
+    } else if (updatedIds.length > 1) {
+      setMerchantName(
+        type === "expense"
+          ? `ชำระหนี้กลุ่ม "${groupName}" (${updatedIds.length} รายการ)`
+          : `รับชำระหนี้กลุ่ม "${groupName}" (${updatedIds.length} รายการ)`
+      );
+    }
+  };
+
+  const handleAllocationChange = (debtId: string, valStr: string) => {
+    const updatedAllocations = { ...debtAllocations, [debtId]: valStr };
+    setDebtAllocations(updatedAllocations);
+
+    const newTotal = selectedDebtIds.reduce((sum, id) => {
+      const val = parseFloat(updatedAllocations[id]);
+      return sum + (isNaN(val) ? 0 : val);
+    }, 0);
+
+    if (newTotal > 0) {
+      setAmount(newTotal.toString());
+    }
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
 
@@ -188,10 +325,14 @@ export default function TransactionForm({
       }
 
       if (onAddDebt) {
+        const primaryName = creditorDebtorName.trim();
         const newDebt: Debt = {
           id: "debt-" + Date.now(),
           type: debtType,
-          creditorDebtorName: creditorDebtorName.trim(),
+          creditorDebtorName: primaryName,
+          lenderName: debtType === "borrowed" ? primaryName : "ฉัน (ผู้ให้กู้)",
+          borrowerName: debtType === "lent" ? primaryName : "ฉัน (ผู้กู้)",
+          category: debtCategory || "สินเชื่อส่วนบุคคล / สินเชื่อธนาคาร",
           amount: debtAmount,
           remainingAmount: debtAmount,
           description: note.trim() || undefined,
@@ -200,7 +341,7 @@ export default function TransactionForm({
           createdAt: new Date().toISOString(),
         };
         await onAddDebt(newDebt, linkToWallet ? walletId : undefined);
-        alert(`บันทึกสร้างรายการหนี้สิน "${creditorDebtorName.trim()}" เรียบร้อยแล้ว!`);
+        alert(`บันทึกสร้างรายการหนี้สิน "${primaryName}" เรียบร้อยแล้ว!`);
         setCreditorDebtorName("");
         setAmount("");
         setNote("");
@@ -263,6 +404,21 @@ export default function TransactionForm({
       finalCategory = "โอนเงินระหว่างกระเป๋า";
     }
 
+    const debtPaymentsBreakdown =
+      finalCategory === "ชำระหนี้" && selectedDebtIds.length > 0
+        ? selectedDebtIds
+            .map((id) => {
+              const d = debts.find((item) => item.id === id);
+              const allocatedVal = parseFloat(debtAllocations[id]);
+              const paidAmt =
+                !isNaN(allocatedVal) && allocatedVal > 0
+                  ? allocatedVal
+                  : d?.remainingAmount || 0;
+              return { debtId: id, amount: paidAmt };
+            })
+            .filter((b) => b.amount > 0)
+        : undefined;
+
     onSave({
       type,
       amount: parseFloat(amount),
@@ -274,7 +430,11 @@ export default function TransactionForm({
       imageUrl: imageUrl || undefined,
       walletId: walletId || undefined,
       toWalletId: type === "transfer" ? toWalletId : undefined,
-      debtId: (finalCategory === "ชำระหนี้" && selectedDebtId) ? selectedDebtId : undefined,
+      debtId:
+        finalCategory === "ชำระหนี้" && selectedDebtIds.length > 0
+          ? selectedDebtIds[0]
+          : selectedDebtId || undefined,
+      debtPaymentsBreakdown,
     });
 
     // Reset if it's not pre-filled/editing
@@ -283,6 +443,8 @@ export default function TransactionForm({
       setMerchantName("");
       setNote("");
       setSelectedDebtId("");
+      setSelectedDebtIds([]);
+      setDebtAllocations({});
     }
   };
 
@@ -686,10 +848,28 @@ export default function TransactionForm({
                 type="text"
                 value={creditorDebtorName}
                 onChange={(e) => setCreditorDebtorName(e.target.value)}
-                placeholder={debtType === "borrowed" ? "เช่น เพื่อนสนิท, นาย ก., บัตรเครดิต" : "เช่น นาย ข., น้องชาย"}
+                placeholder={debtType === "borrowed" ? "เช่น เพื่อนสนิท, นาย ก., ธนาคารกสิกรไทย" : "เช่น นาย ข., น้องชาย"}
                 className="w-full px-3 py-2 bg-[#1e293b] border border-amber-500/30 rounded-xl text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 text-sm font-semibold"
                 required
               />
+            </div>
+
+            {/* Debt Category */}
+            <div>
+              <label className="block text-xs font-bold text-amber-300 mb-1">
+                ประเภทหนี้สิน / วัตถุประสงค์ *
+              </label>
+              <select
+                value={debtCategory}
+                onChange={(e) => setDebtCategory(e.target.value)}
+                className="w-full px-3 py-2 bg-[#1e293b] border border-amber-500/30 rounded-xl text-white focus:outline-hidden text-xs font-semibold cursor-pointer"
+              >
+                {DEBT_CATEGORIES.map((cat) => (
+                  <option key={cat.id} value={cat.name} className="bg-[#1e293b] text-white">
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {/* Due Date */}
@@ -796,53 +976,192 @@ export default function TransactionForm({
           </div>
         )}
 
-        {/* Debt Selector for "ชำระหนี้" category */}
+        {/* Debt Multi-Selector for "ชำระหนี้" category grouped by Debt Group */}
         {type !== "transfer" && type !== "debt" && category === "ชำระหนี้" && (
-          <div className="bg-rose-500/5 border border-rose-500/20 p-3 rounded-2xl space-y-2">
-            <label className="block text-xs font-bold text-rose-300">
-              {type === "expense" ? "🔗 เลือกรายการหนี้ที่ต้องการชำระคืน" : "🔗 เลือกรายการหนี้ที่รับชำระคืน"}
-            </label>
-            {debts.filter(d => {
-              if (type === "expense") return d.type === "borrowed" && d.status === "active";
-              if (type === "income") return d.type === "lent" && d.status === "active";
-              return false;
-            }).length > 0 ? (
+          <div className="bg-rose-500/5 border border-rose-500/20 p-4 rounded-2xl space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-500/20 pb-2.5">
               <div>
-                <select
-                  value={selectedDebtId}
-                  onChange={(e) => {
-                    const dId = e.target.value;
-                    setSelectedDebtId(dId);
-                    const targetDebt = debts.find(d => d.id === dId);
-                    if (targetDebt) {
-                      if (type === "expense") {
-                        setMerchantName(`ชำระหนี้คืนแก่ ${targetDebt.creditorDebtorName}`);
-                        if (!amount) setAmount(targetDebt.remainingAmount.toString());
-                      } else {
-                        setMerchantName(`รับชำระหนี้คืนจาก ${targetDebt.creditorDebtorName}`);
-                        if (!amount) setAmount(targetDebt.remainingAmount.toString());
-                      }
-                    }
-                  }}
-                  className="w-full px-3 py-2 bg-[#1e293b] border border-rose-500/30 rounded-xl text-white focus:outline-hidden focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 text-sm cursor-pointer font-medium"
-                  required
-                >
-                  <option value="" className="text-slate-400">-- เลือกหนี้สินที่ต้องการชำระ --</option>
-                  {debts
-                    .filter(d => {
-                      if (type === "expense") return d.type === "borrowed" && d.status === "active";
-                      if (type === "income") return d.type === "lent" && d.status === "active";
-                      return false;
-                    })
-                    .map((d) => (
-                      <option key={d.id} value={d.id} className="bg-[#1e293b] text-white">
-                        {d.creditorDebtorName} (ยอดค้างชำระ: ฿{d.remainingAmount.toLocaleString()})
-                      </option>
-                    ))}
-                </select>
-                <p className="text-[10px] text-slate-400 mt-1">
-                  💡 ยอดชำระเงินนี้จะถูกนำไปหักลดจากหนี้สินคงค้างโดยอัตโนมัติเมื่อบันทึกรายการ
+                <label className="block text-xs font-bold text-rose-300">
+                  {type === "expense" ? "🔗 เลือกรายการหนี้ที่ต้องการชำระคืน (ตามกลุ่มหนี้สิน)" : "🔗 เลือกรายการหนี้ที่รับชำระคืน (ตามกลุ่มหนี้สิน)"}
+                </label>
+                <p className="text-[10px] text-slate-400 mt-0.5">
+                  เลือกชำระได้ทีละ 1 รายการ หรือเลือกชำระหลายรายการพร้อมกันตามกลุ่มหนี้สินได้
                 </p>
+              </div>
+              {Object.keys(groupedDebtsForRepayment).length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] text-amber-300 font-bold bg-amber-500/10 px-2 py-0.5 rounded-lg border border-amber-500/20">
+                    👥 {Object.keys(groupedDebtsForRepayment).length} กลุ่มหนี้สิน
+                  </span>
+                  <span className="text-[10px] text-emerald-300 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-lg border border-emerald-500/20">
+                    ✅ เลือกแล้ว {selectedDebtIds.length} รายการ
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {activeDebtsForRepayment.length > 0 ? (
+              <div className="space-y-3">
+                {/* Group Filter Dropdown */}
+                {Object.keys(groupedDebtsForRepayment).length > 1 && (
+                  <div className="flex items-center gap-2 bg-[#0f172a] p-2 rounded-xl border border-rose-500/20">
+                    <span className="text-xs text-rose-300 font-semibold whitespace-nowrap">🔍 กรองกลุ่มหนี้สิน:</span>
+                    <select
+                      value={debtGroupFilter}
+                      onChange={(e) => setDebtGroupFilter(e.target.value)}
+                      className="w-full bg-[#1e293b] text-white text-xs px-2.5 py-1.5 rounded-lg border border-white/10 focus:outline-hidden font-medium cursor-pointer"
+                    >
+                      <option value="all">-- แสดงทุกกลุ่มหนี้สิน ({activeDebtsForRepayment.length} สัญญา) --</option>
+                      {Object.keys(groupedDebtsForRepayment).map((gName) => (
+                        <option key={gName} value={gName}>
+                          👥 {gName} ({groupedDebtsForRepayment[gName].length} รายการ)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {/* Grouped Items List */}
+                <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1 custom-scrollbar">
+                  {(Object.entries(groupedDebtsForRepayment) as [string, Debt[]][])
+                    .filter(([gName]) => debtGroupFilter === "all" || debtGroupFilter === gName)
+                    .map(([groupName, groupItems]) => {
+                      const groupTotalRemaining = groupItems.reduce((sum, item) => sum + item.remainingAmount, 0);
+                      const allGroupSelected = groupItems.every((item) => selectedDebtIds.includes(item.id));
+                      const someGroupSelected = groupItems.some((item) => selectedDebtIds.includes(item.id));
+
+                      return (
+                        <div key={groupName} className="bg-[#0f172a]/90 border border-slate-700/80 rounded-xl p-3 space-y-2.5">
+                          {/* Group Header */}
+                          <div className="flex items-center justify-between bg-slate-800/80 px-3 py-1.5 rounded-lg border border-slate-700/50">
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm">👥</span>
+                              <div>
+                                <span className="text-xs font-extrabold text-amber-300">{groupName}</span>
+                                <span className="text-[10px] text-slate-400 ml-2">
+                                  (ค้างชำระรวม: <strong className="text-rose-400">฿{groupTotalRemaining.toLocaleString("th-TH", { minimumFractionDigits: 2 })}</strong>)
+                                </span>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => toggleSelectAllInGroup(groupName, groupItems)}
+                              className={`text-[10px] font-bold px-2 py-1 rounded-md transition-all border cursor-pointer ${
+                                allGroupSelected
+                                  ? "bg-rose-500/20 text-rose-300 border-rose-500/30 hover:bg-rose-500/30"
+                                  : "bg-emerald-500/20 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/30"
+                              }`}
+                            >
+                              {allGroupSelected ? "❌ ยกเลิกทั้งกลุ่ม" : "✅ เลือกชำระทั้งกลุ่ม"}
+                            </button>
+                          </div>
+
+                          {/* Debt items within group */}
+                          <div className="space-y-2 pl-1">
+                            {groupItems.map((d) => {
+                              const isChecked = selectedDebtIds.includes(d.id);
+                              const currentAllocation = debtAllocations[d.id] ?? d.remainingAmount.toString();
+
+                              return (
+                                <div
+                                  key={d.id}
+                                  className={`p-2.5 rounded-xl border transition-all ${
+                                    isChecked
+                                      ? "bg-rose-950/30 border-rose-500/50 shadow-xs"
+                                      : "bg-[#1e293b]/60 border-slate-800 hover:border-slate-700"
+                                  }`}
+                                >
+                                  <div className="flex items-start gap-2.5">
+                                    <input
+                                      type="checkbox"
+                                      id={`debt-chk-${d.id}`}
+                                      checked={isChecked}
+                                      onChange={() => toggleDebtSelection(d)}
+                                      className="mt-1 w-4 h-4 rounded-md border-slate-600 text-rose-500 focus:ring-rose-500 focus:ring-offset-slate-900 cursor-pointer accent-rose-500"
+                                    />
+                                    <div className="flex-1 min-w-0">
+                                      <label htmlFor={`debt-chk-${d.id}`} className="block cursor-pointer">
+                                        <div className="flex flex-wrap items-center justify-between gap-1">
+                                          <div className="flex items-center gap-1.5 flex-wrap">
+                                            <span className="text-[10px] font-bold text-amber-300 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
+                                              {d.category || "หนี้สินทั่วไป"}
+                                            </span>
+                                            <span className="text-xs font-bold text-white truncate">
+                                              {d.description || d.creditorDebtorName}
+                                            </span>
+                                          </div>
+                                          <span className="text-xs font-black text-rose-300">
+                                            ค้างชำระ: ฿{d.remainingAmount.toLocaleString("th-TH", { minimumFractionDigits: 2 })}
+                                          </span>
+                                        </div>
+                                        {d.dueDate && (
+                                          <div className="text-[10px] text-slate-400 mt-0.5">
+                                            📅 กำหนดชำระ: {d.dueDate}
+                                          </div>
+                                        )}
+                                      </label>
+
+                                      {/* Individual allocation input if checked */}
+                                      {isChecked && (
+                                        <div className="mt-2 pt-2 border-t border-rose-500/20 flex items-center gap-2">
+                                          <span className="text-[10px] font-bold text-rose-300 whitespace-nowrap">
+                                            ยอดชำระสัญญานี้ (฿):
+                                          </span>
+                                          <input
+                                            type="number"
+                                            step="any"
+                                            min="0"
+                                            max={d.remainingAmount}
+                                            value={currentAllocation}
+                                            onChange={(e) => handleAllocationChange(d.id, e.target.value)}
+                                            className="w-28 px-2 py-1 bg-[#0f172a] border border-rose-500/40 rounded-lg text-white font-semibold text-xs text-right focus:outline-hidden focus:ring-1 focus:ring-rose-500"
+                                            placeholder="ระบุยอดเงิน"
+                                          />
+                                          <button
+                                            type="button"
+                                            onClick={() => handleAllocationChange(d.id, d.remainingAmount.toString())}
+                                            className="text-[9px] font-bold text-slate-300 bg-slate-800 hover:bg-slate-700 px-2 py-1 rounded border border-slate-600 transition-colors"
+                                          >
+                                            ชำระเต็มจำนวน
+                                          </button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+
+                {/* Summary bar for selected debt payments */}
+                {selectedDebtIds.length > 0 && (
+                  <div className="bg-gradient-to-r from-rose-950/50 to-slate-900 border border-rose-500/40 p-3 rounded-xl flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <span>🎯 ชำระทั้งหมด {selectedDebtIds.length} รายการ</span>
+                      </div>
+                      <div className="text-[10px] text-slate-300 mt-0.5">
+                        ระบบคำนวณยอดเงินรวมให้อัตโนมัติในช่องจำนวนเงิน
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[10px] text-rose-300 font-semibold">ยอดรวมชำระทั้งสิ้น</div>
+                      <div className="text-sm font-black text-rose-400">
+                        ฿
+                        {selectedDebtIds
+                          .reduce((sum, id) => {
+                            const val = parseFloat(debtAllocations[id]);
+                            return sum + (isNaN(val) ? 0 : val);
+                          }, 0)
+                          .toLocaleString("th-TH", { minimumFractionDigits: 2 })}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="text-xs text-rose-300/80 bg-rose-500/10 p-2.5 rounded-xl border border-rose-500/20">
