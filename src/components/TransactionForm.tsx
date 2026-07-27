@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, FormEvent } from "react";
-import { CATEGORIES, DEBT_CATEGORIES, Transaction, TransactionType, Wallet, Debt } from "../types";
+import { CATEGORIES, DEBT_CATEGORIES, Transaction, TransactionType, Wallet, Debt, PaymentCycleType } from "../types";
 import { Plus, Check, ImageIcon, X, HelpCircle, Calendar, DollarSign, Edit, ArrowRightLeft, Calculator, Delete } from "lucide-react";
 
 interface TransactionFormProps {
@@ -13,6 +13,7 @@ interface TransactionFormProps {
   debts?: Debt[];
   expenseHistoryNames?: string[];
   incomeHistoryNames?: string[];
+  currentUser?: string;
 }
 
 export default function TransactionForm({
@@ -26,6 +27,7 @@ export default function TransactionForm({
   debts = [],
   expenseHistoryNames = [],
   incomeHistoryNames = [],
+  currentUser,
 }: TransactionFormProps) {
   const [type, setType] = useState<TransactionType | "debt">("expense");
   const [amount, setAmount] = useState<string>("");
@@ -49,10 +51,40 @@ export default function TransactionForm({
   const [dueDate, setDueDate] = useState<string>("");
   const [linkToWallet, setLinkToWallet] = useState<boolean>(true);
 
+  // New Debt Features: Loan Term, Interest System & Payment Cycle
+  const [loanTermType, setLoanTermType] = useState<"short_term" | "long_term">("short_term");
+  const [interestType, setInterestType] = useState<"none" | "flat_rate" | "effective_rate" | "step_rate">("none");
+  const [interestRate, setInterestRate] = useState<string>("5.0");
+  const [interestRatePeriod, setInterestRatePeriod] = useState<"year" | "month">("year");
+  const [stepFirstYears, setStepFirstYears] = useState<string>("3");
+  const [stepFirstRate, setStepFirstRate] = useState<string>("2.5");
+  const [stepAfterRate, setStepAfterRate] = useState<string>("5.5");
+  const [paymentCycle, setPaymentCycle] = useState<PaymentCycleType>("monthly_day");
+  const [paymentCycleDay, setPaymentCycleDay] = useState<string>("30");
+  const [customPaymentCycleNote, setCustomPaymentCycleNote] = useState<string>("");
+
   // Calculator states
   const [showCalculator, setShowCalculator] = useState<boolean>(false);
   const [calcExpression, setCalcExpression] = useState<string>("");
   const [calcResult, setCalcResult] = useState<string>("");
+
+  const lenderHistory = useMemo(() => {
+    const set = new Set<string>();
+    (debts || []).forEach((d) => {
+      if (d.lenderName) set.add(d.lenderName.trim());
+      if (d.type === "borrowed" && d.creditorDebtorName) set.add(d.creditorDebtorName.trim());
+    });
+    return Array.from(set).filter(Boolean);
+  }, [debts]);
+
+  const borrowerHistory = useMemo(() => {
+    const set = new Set<string>();
+    (debts || []).forEach((d) => {
+      if (d.borrowerName) set.add(d.borrowerName.trim());
+      if (d.type === "lent" && d.creditorDebtorName) set.add(d.creditorDebtorName.trim());
+    });
+    return Array.from(set).filter(Boolean);
+  }, [debts]);
 
   const evaluateExpression = (expr: string): number | null => {
     try {
@@ -325,13 +357,14 @@ export default function TransactionForm({
       }
 
       if (onAddDebt) {
+        const userDisplayName = currentUser?.trim() || "ผู้ใช้";
         const primaryName = creditorDebtorName.trim();
         const newDebt: Debt = {
           id: "debt-" + Date.now(),
           type: debtType,
           creditorDebtorName: primaryName,
-          lenderName: debtType === "borrowed" ? primaryName : "ฉัน (ผู้ให้กู้)",
-          borrowerName: debtType === "lent" ? primaryName : "ฉัน (ผู้กู้)",
+          lenderName: debtType === "borrowed" ? primaryName : userDisplayName,
+          borrowerName: debtType === "lent" ? primaryName : userDisplayName,
           category: debtCategory || "สินเชื่อส่วนบุคคล / สินเชื่อธนาคาร",
           amount: debtAmount,
           remainingAmount: debtAmount,
@@ -339,6 +372,18 @@ export default function TransactionForm({
           dueDate: dueDate || undefined,
           status: "active",
           createdAt: new Date().toISOString(),
+          loanTermType,
+          interestType,
+          interestRate: interestType !== "none" && interestType !== "step_rate" ? parseFloat(interestRate) || 0 : undefined,
+          interestRatePeriod: interestType !== "none" && interestType !== "step_rate" ? interestRatePeriod : undefined,
+          stepRates: interestType === "step_rate" ? {
+            firstPeriodYears: parseInt(stepFirstYears) || 3,
+            firstPeriodRate: parseFloat(stepFirstRate) || 0,
+            afterPeriodRate: parseFloat(stepAfterRate) || 0,
+          } : undefined,
+          paymentCycle,
+          paymentCycleDay: parseInt(paymentCycleDay) || 30,
+          customPaymentCycleNote: customPaymentCycleNote.trim() || undefined,
         };
         await onAddDebt(newDebt, linkToWallet ? walletId : undefined);
         alert(`บันทึกสร้างรายการหนี้สิน "${primaryName}" เรียบร้อยแล้ว!`);
@@ -841,17 +886,58 @@ export default function TransactionForm({
 
             {/* Creditor / Debtor Name */}
             <div>
-              <label className="block text-xs font-bold text-amber-300 mb-1">
-                {debtType === "borrowed" ? "ชื่อเจ้าหนี้ (ผู้ที่เรายืมเงินมา)" : "ชื่อลูกหนี้ (ผู้ที่ยืมเงินเราไป)"} *
-              </label>
+              <div className="flex justify-between items-center mb-1">
+                <label className="block text-xs font-bold text-amber-300">
+                  {debtType === "borrowed" ? "🏦 ชื่อเจ้าหนี้ (บุคคล/ธนาคาร/สถาบันการเงิน) *" : "🙋‍♂️ ชื่อลูกหนี้ (ผู้กู้ยืมเงินเรา) *"}
+                </label>
+                <span className="text-[10px] text-slate-400">🔍 พิมพ์ค้นหาประวัติได้</span>
+              </div>
               <input
                 type="text"
                 value={creditorDebtorName}
                 onChange={(e) => setCreditorDebtorName(e.target.value)}
-                placeholder={debtType === "borrowed" ? "เช่น เพื่อนสนิท, นาย ก., ธนาคารกสิกรไทย" : "เช่น นาย ข., น้องชาย"}
+                list={debtType === "borrowed" ? "tx-lender-history-list" : "tx-borrower-history-list"}
+                placeholder={debtType === "borrowed" ? "พิมพ์ค้นหาชื่อเจ้าหนี้ เช่น ธนาคารกสิกรไทย, น้าสมชาย" : "พิมพ์ค้นหาชื่อลูกหนี้ เช่น นายสมยศ, เพื่อนอั้ม"}
                 className="w-full px-3 py-2 bg-[#1e293b] border border-amber-500/30 rounded-xl text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 text-sm font-semibold"
                 required
               />
+              <datalist id="tx-lender-history-list">
+                {lenderHistory.map((name, i) => (
+                  <option key={i} value={name} />
+                ))}
+              </datalist>
+              <datalist id="tx-borrower-history-list">
+                {borrowerHistory.map((name, i) => (
+                  <option key={i} value={name} />
+                ))}
+              </datalist>
+
+              {/* Roles Summary Badge */}
+              <div className="mt-2 p-2.5 bg-[#0f172a] rounded-xl border border-white/10 space-y-1 text-xs">
+                {debtType === "borrowed" ? (
+                  <>
+                    <div className="flex items-center gap-1.5 text-rose-300">
+                      <span className="font-bold">🏦 ชื่อผู้ให้กู้ (เจ้าหนี้):</span>
+                      <span className="text-white font-extrabold">{creditorDebtorName || "(ระบุชื่อเจ้าหนี้ด้านบน)"}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-amber-300">
+                      <span className="font-bold">👤 ชื่อผู้กู้ (เรา/บัญชี):</span>
+                      <span className="text-emerald-300 font-extrabold">{currentUser || "ผู้ใช้"}</span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-1.5 text-emerald-300">
+                      <span className="font-bold">👤 ชื่อผู้ให้กู้ (เรา/ตัวแทน):</span>
+                      <span className="text-emerald-300 font-extrabold">{currentUser || "ผู้ใช้"}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-amber-300">
+                      <span className="font-bold">🙋‍♂️ ชื่อผู้กู้ (ลูกหนี้):</span>
+                      <span className="text-white font-extrabold">{creditorDebtorName || "(ระบุชื่อลูกหนี้ด้านบน)"}</span>
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
 
             {/* Debt Category */}
@@ -870,6 +956,213 @@ export default function TransactionForm({
                   </option>
                 ))}
               </select>
+            </div>
+
+            {/* Loan Term Type */}
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-1">
+                ระยะเวลาการกู้ยืม
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setLoanTermType("short_term")}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                    loanTermType === "short_term"
+                      ? "bg-amber-500/20 border-amber-500 text-amber-300"
+                      : "bg-white/5 border-white/10 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  ⚡ กู้ระยะสั้น (&lt; 1 ปี)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLoanTermType("long_term")}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                    loanTermType === "long_term"
+                      ? "bg-indigo-500/20 border-indigo-500 text-indigo-300"
+                      : "bg-white/5 border-white/10 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  🏛️ กู้ระยะยาว (≥ 1 ปี)
+                </button>
+              </div>
+            </div>
+
+            {/* Interest System */}
+            <div className="space-y-2 p-3 bg-[#0f172a] rounded-2xl border border-white/10">
+              <label className="block text-xs font-bold text-amber-300">
+                ระบบคิดดอกเบี้ย
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setInterestType("none")}
+                  className={`py-1.5 px-2 rounded-xl text-[11px] font-bold border text-left cursor-pointer transition-all ${
+                    interestType === "none"
+                      ? "bg-emerald-500/20 border-emerald-500 text-emerald-300"
+                      : "bg-white/5 border-transparent text-slate-400 hover:text-white"
+                  }`}
+                >
+                  💚 ไม่มีดอกเบี้ย (0%)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInterestType("flat_rate")}
+                  className={`py-1.5 px-2 rounded-xl text-[11px] font-bold border text-left cursor-pointer transition-all ${
+                    interestType === "flat_rate"
+                      ? "bg-purple-500/20 border-purple-500 text-purple-300"
+                      : "bg-white/5 border-transparent text-slate-400 hover:text-white"
+                  }`}
+                >
+                  📌 ดอกเบี้ยคงที่ (Flat Rate)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInterestType("effective_rate")}
+                  className={`py-1.5 px-2 rounded-xl text-[11px] font-bold border text-left cursor-pointer transition-all ${
+                    interestType === "effective_rate"
+                      ? "bg-blue-500/20 border-blue-500 text-blue-300"
+                      : "bg-white/5 border-transparent text-slate-400 hover:text-white"
+                  }`}
+                >
+                  📉 ลดต้นลดดอก (Effective)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInterestType("step_rate")}
+                  className={`py-1.5 px-2 rounded-xl text-[11px] font-bold border text-left cursor-pointer transition-all ${
+                    interestType === "step_rate"
+                      ? "bg-amber-500/20 border-amber-500 text-amber-300"
+                      : "bg-white/5 border-transparent text-slate-400 hover:text-white"
+                  }`}
+                >
+                  📈 แบบปรับตามช่วงเวลา (Step)
+                </button>
+              </div>
+
+              {/* Interest Rate Options */}
+              {(interestType === "flat_rate" || interestType === "effective_rate") && (
+                <div className="pt-2 border-t border-white/10 grid grid-cols-2 gap-2 items-center">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-400 mb-1">
+                      อัตราดอกเบี้ย (%)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={interestRate}
+                      onChange={(e) => setInterestRate(e.target.value)}
+                      placeholder="5.0"
+                      className="w-full px-3 py-1.5 bg-[#1e293b] border border-white/10 rounded-xl text-white font-bold text-xs focus:outline-hidden"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-400 mb-1">
+                      รอบคิดดอกเบี้ย
+                    </label>
+                    <select
+                      value={interestRatePeriod}
+                      onChange={(e) => setInterestRatePeriod(e.target.value as "year" | "month")}
+                      className="w-full px-2 py-1.5 bg-[#1e293b] border border-white/10 rounded-xl text-white font-semibold text-xs cursor-pointer focus:outline-hidden"
+                    >
+                      <option value="year">ต่อปี (% p.a.)</option>
+                      <option value="month">ต่อเดือน (%/เดือน)</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {/* Step Rate Options */}
+              {interestType === "step_rate" && (
+                <div className="pt-2 border-t border-white/10 space-y-2 text-xs">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold text-amber-300 mb-1">
+                        จำนวนปีช่วงแรก
+                      </label>
+                      <input
+                        type="number"
+                        value={stepFirstYears}
+                        onChange={(e) => setStepFirstYears(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-[#1e293b] border border-white/10 rounded-xl text-white text-xs font-bold"
+                        placeholder="3"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-amber-300 mb-1">
+                        ดอกเบี้ยช่วงแรก (%/ปี)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={stepFirstRate}
+                        onChange={(e) => setStepFirstRate(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-[#1e293b] border border-white/10 rounded-xl text-white text-xs font-bold"
+                        placeholder="2.5"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-indigo-300 mb-1">
+                      ดอกเบี้ยหลังจากนั้น (%/ปี)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={stepAfterRate}
+                      onChange={(e) => setStepAfterRate(e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-[#1e293b] border border-white/10 rounded-xl text-white text-xs font-bold"
+                      placeholder="5.5"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Payment Cycle */}
+            <div className="space-y-2 p-3 bg-[#0f172a] rounded-2xl border border-white/10">
+              <label className="block text-xs font-bold text-cyan-300">
+                กำหนดรอบการชำระคืน
+              </label>
+              <select
+                value={paymentCycle}
+                onChange={(e) => setPaymentCycle(e.target.value as PaymentCycleType)}
+                className="w-full px-3 py-2 bg-[#1e293b] border border-cyan-500/30 rounded-xl text-white text-xs font-semibold focus:outline-hidden cursor-pointer"
+              >
+                <option value="monthly_day">🗓️ ทุกวันที่ระบุของเดือน (เช่น ทุกวันที่ 30)</option>
+                <option value="month_end">🔚 ทุกสิ้นเดือน</option>
+                <option value="every_30_days">⏳ ทุกๆ 30 วัน</option>
+                <option value="weekly">📅 ทุกสัปดาห์</option>
+                <option value="custom">✍️ กำหนดเงื่อนไขเอง</option>
+              </select>
+
+              {paymentCycle === "monthly_day" && (
+                <div className="flex items-center gap-2 pt-1">
+                  <span className="text-xs text-slate-300 font-bold">ชำระทุกวันที่:</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="31"
+                    value={paymentCycleDay}
+                    onChange={(e) => setPaymentCycleDay(e.target.value)}
+                    className="w-20 px-2.5 py-1 bg-[#1e293b] border border-white/10 rounded-lg text-white text-xs font-bold text-center"
+                  />
+                  <span className="text-xs text-slate-400">ของทุกเดือน</span>
+                </div>
+              )}
+
+              {paymentCycle === "custom" && (
+                <div className="pt-1">
+                  <input
+                    type="text"
+                    value={customPaymentCycleNote}
+                    onChange={(e) => setCustomPaymentCycleNote(e.target.value)}
+                    placeholder="ระบุรอบชำระ เช่น ชำระทุกวันศุกร์ หรือ ชำระเมื่อขายพืชผล"
+                    className="w-full px-3 py-1.5 bg-[#1e293b] border border-white/10 rounded-xl text-white text-xs"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Due Date */}

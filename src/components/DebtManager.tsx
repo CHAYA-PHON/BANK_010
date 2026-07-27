@@ -4,7 +4,7 @@ import {
   Plus, Check, Trash2, Calendar, User, Clock, 
   ArrowRight, Landmark, FileText, ChevronDown, ChevronUp, AlertCircle,
   Search, Users, CreditCard, Home, Car, ShieldCheck, Utensils, 
-  GraduationCap, ShoppingBag, Tag, Filter, Layers, Sparkles
+  GraduationCap, ShoppingBag, Tag, Filter, Layers, Sparkles, Edit, Coins
 } from "lucide-react";
 
 interface DebtManagerProps {
@@ -15,6 +15,8 @@ interface DebtManagerProps {
   onAddDebt: (debt: Debt, initialWalletId?: string) => Promise<void> | void;
   onAddDebtPayment: (payment: DebtPayment, paidAmount: number) => Promise<void> | void;
   onDeleteDebt: (debtId: string) => Promise<void> | void;
+  onUpdateDebt?: (debt: Debt) => Promise<void> | void;
+  currentUser?: string;
 }
 
 interface DebtGroup {
@@ -39,6 +41,8 @@ export default function DebtManager({
   onAddDebt,
   onAddDebtPayment,
   onDeleteDebt,
+  onUpdateDebt,
+  currentUser,
 }: DebtManagerProps) {
   // Tabs & View Mode states
   const [activeSubTab, setActiveSubTab] = useState<"active" | "paid">("active");
@@ -51,6 +55,25 @@ export default function DebtManager({
   // Expanded Groups in Grouped View
   const [expandedGroupKeys, setExpandedGroupKeys] = useState<Record<string, boolean>>({});
 
+  // Autocomplete Name History from existing debts
+  const lenderHistory = useMemo(() => {
+    const set = new Set<string>();
+    debts.forEach((d) => {
+      if (d.lenderName) set.add(d.lenderName.trim());
+      if (d.type === "borrowed" && d.creditorDebtorName) set.add(d.creditorDebtorName.trim());
+    });
+    return Array.from(set).filter(Boolean);
+  }, [debts]);
+
+  const borrowerHistory = useMemo(() => {
+    const set = new Set<string>();
+    debts.forEach((d) => {
+      if (d.borrowerName) set.add(d.borrowerName.trim());
+      if (d.type === "lent" && d.creditorDebtorName) set.add(d.creditorDebtorName.trim());
+    });
+    return Array.from(set).filter(Boolean);
+  }, [debts]);
+
   // New Debt Form Fields
   const [type, setType] = useState<"borrowed" | "lent">("borrowed");
   const [lenderName, setLenderName] = useState("");
@@ -62,10 +85,135 @@ export default function DebtManager({
   const [linkToWallet, setLinkToWallet] = useState(false);
   const [walletId, setWalletId] = useState("");
 
+  // New Interest & Schedule Fields
+  const [loanTermType, setLoanTermType] = useState<"short_term" | "long_term">("short_term");
+  const [interestType, setInterestType] = useState<"none" | "flat_rate" | "effective_rate" | "step_rate">("none");
+  const [interestRate, setInterestRate] = useState<string>("0");
+  const [interestRatePeriod, setInterestRatePeriod] = useState<"year" | "month">("year");
+  const [stepFirstPeriodYears, setStepFirstPeriodYears] = useState<string>("3");
+  const [stepFirstRate, setStepFirstRate] = useState<string>("2.5");
+  const [stepAfterRate, setStepAfterRate] = useState<string>("5.75");
+  const [paymentCycle, setPaymentCycle] = useState<"monthly_day" | "month_end" | "every_30_days" | "weekly" | "none" | "custom">("monthly_day");
+  const [paymentCycleDay, setPaymentCycleDay] = useState<string>("30");
+  const [customPaymentCycleNote, setCustomPaymentCycleNote] = useState<string>("");
+
+  // Edit Debt Contract States
+  const [editingDebt, setEditingDebt] = useState<Debt | null>(null);
+  const [editType, setEditType] = useState<"borrowed" | "lent">("borrowed");
+  const [editLenderName, setEditLenderName] = useState("");
+  const [editBorrowerName, setEditBorrowerName] = useState("");
+  const [editCategory, setEditCategory] = useState("");
+  const [editAmount, setEditAmount] = useState("");
+  const [editRemainingAmount, setEditRemainingAmount] = useState("");
+  const [editDueDate, setEditDueDate] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editStatus, setEditStatus] = useState<"active" | "paid">("active");
+
+  const [editLoanTermType, setEditLoanTermType] = useState<"short_term" | "long_term">("short_term");
+  const [editInterestType, setEditInterestType] = useState<"none" | "flat_rate" | "effective_rate" | "step_rate">("none");
+  const [editInterestRate, setEditInterestRate] = useState<string>("0");
+  const [editInterestRatePeriod, setEditInterestRatePeriod] = useState<"year" | "month">("year");
+  const [editStepFirstPeriodYears, setEditStepFirstPeriodYears] = useState<string>("3");
+  const [editStepFirstRate, setEditStepFirstRate] = useState<string>("2.5");
+  const [editStepAfterRate, setEditStepAfterRate] = useState<string>("5.75");
+  const [editPaymentCycle, setEditPaymentCycle] = useState<"monthly_day" | "month_end" | "every_30_days" | "weekly" | "none" | "custom">("monthly_day");
+  const [editPaymentCycleDay, setEditPaymentCycleDay] = useState<string>("30");
+  const [editCustomPaymentCycleNote, setEditCustomPaymentCycleNote] = useState<string>("");
+
+  const openEditModal = (debt: Debt) => {
+    setEditingDebt(debt);
+    setEditType(debt.type);
+    const userDisplayName = currentUser?.trim() || "ผู้ใช้";
+    setEditLenderName(debt.lenderName || (debt.type === "borrowed" ? debt.creditorDebtorName : userDisplayName));
+    setEditBorrowerName(debt.borrowerName || (debt.type === "lent" ? debt.creditorDebtorName : userDisplayName));
+    setEditCategory(debt.category || "สินเชื่อส่วนบุคคล / สินเชื่อธนาคาร");
+    setEditAmount(debt.amount.toString());
+    setEditRemainingAmount(debt.remainingAmount.toString());
+    setEditDueDate(debt.dueDate || "");
+    setEditDescription(debt.description || "");
+    setEditStatus(debt.status || "active");
+
+    setEditLoanTermType(debt.loanTermType || "short_term");
+    setEditInterestType(debt.interestType || "none");
+    setEditInterestRate((debt.interestRate ?? 0).toString());
+    setEditInterestRatePeriod(debt.interestRatePeriod || "year");
+    setEditStepFirstPeriodYears((debt.stepRates?.firstPeriodYears ?? 3).toString());
+    setEditStepFirstRate((debt.stepRates?.firstPeriodRate ?? 2.5).toString());
+    setEditStepAfterRate((debt.stepRates?.afterPeriodRate ?? 5.75).toString());
+    setEditPaymentCycle(debt.paymentCycle || "monthly_day");
+    setEditPaymentCycleDay((debt.paymentCycleDay ?? 30).toString());
+    setEditCustomPaymentCycleNote(debt.customPaymentCycleNote || "");
+  };
+
+  const handleUpdateDebtSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingDebt || !onUpdateDebt) return;
+
+    const lender = editLenderName.trim();
+    const borrower = editBorrowerName.trim();
+
+    if (editType === "borrowed" && !lender) {
+      alert("กรุณาระบุชื่อเจ้าหนี้ (บุคคล หรือ ธนาคาร)");
+      return;
+    }
+    if (editType === "lent" && !borrower) {
+      alert("กรุณาระบุชื่อลูกหนี้");
+      return;
+    }
+
+    const origAmt = parseFloat(editAmount);
+    const remAmt = parseFloat(editRemainingAmount);
+
+    if (isNaN(origAmt) || origAmt <= 0) {
+      alert("กรุณาระบุยอดกู้ยืมรวมที่ถูกต้อง");
+      return;
+    }
+    if (isNaN(remAmt) || remAmt < 0) {
+      alert("กรุณาระบุยอดค้างชำระคงเหลือที่ถูกต้อง");
+      return;
+    }
+
+    const primaryName = editType === "borrowed" ? lender : borrower;
+    const isPaid = editStatus === "paid" || remAmt <= 0;
+    const userDisplayName = currentUser?.trim() || "ผู้ใช้";
+
+    const updated: Debt = {
+      ...editingDebt,
+      type: editType,
+      creditorDebtorName: primaryName,
+      lenderName: editType === "borrowed" ? lender : (lender || userDisplayName),
+      borrowerName: editType === "lent" ? borrower : (borrower || userDisplayName),
+      category: editCategory,
+      amount: origAmt,
+      remainingAmount: remAmt,
+      dueDate: editDueDate || undefined,
+      description: editDescription.trim() || undefined,
+      status: isPaid ? "paid" : "active",
+      loanTermType: editLoanTermType,
+      interestType: editInterestType,
+      interestRate: parseFloat(editInterestRate) || 0,
+      interestRatePeriod: editInterestRatePeriod,
+      stepRates: editInterestType === "step_rate" ? {
+        firstPeriodYears: parseFloat(editStepFirstPeriodYears) || 3,
+        firstPeriodRate: parseFloat(editStepFirstRate) || 2.5,
+        afterPeriodRate: parseFloat(editStepAfterRate) || 5.75,
+      } : undefined,
+      paymentCycle: editPaymentCycle,
+      paymentCycleDay: parseInt(editPaymentCycleDay) || 30,
+      customPaymentCycleNote: editCustomPaymentCycleNote.trim() || undefined,
+    };
+
+    await onUpdateDebt(updated);
+    alert(`แก้ไขข้อมูลสัญญาหนี้สิน "${primaryName}" เรียบร้อยแล้ว!`);
+    setEditingDebt(null);
+  };
+
   // Group / Individual Payment Popup States
   const [payingGroupKey, setPayingGroupKey] = useState<string | null>(null);
   const [payingDebtId, setPayingDebtId] = useState<string | null>(null);
   const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentPrincipalAmount, setPaymentPrincipalAmount] = useState("");
+  const [paymentInterestAmount, setPaymentInterestAmount] = useState("");
   const [paymentWalletId, setPaymentWalletId] = useState("");
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().split("T")[0]);
   const [paymentNote, setPaymentNote] = useState("");
@@ -93,6 +241,44 @@ export default function DebtManager({
       .filter(d => d.type === "lent" && d.status === "active")
       .reduce((sum, d) => sum + d.remainingAmount, 0);
   }, [debts]);
+
+  // Helper to render debt interest & cycle badges
+  const renderDebtBadges = (debt: Debt) => {
+    const badges = [];
+
+    // Loan term
+    if (debt.loanTermType === "short_term") {
+      badges.push(<span key="term" className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/20 text-[9px] font-bold">⚡ ระยะสั้น (&lt;1ปี)</span>);
+    } else if (debt.loanTermType === "long_term") {
+      badges.push(<span key="term" className="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 border border-indigo-500/20 text-[9px] font-bold">🏛️ ระยะยาว (≥1ปี)</span>);
+    }
+
+    // Interest rate
+    if (!debt.interestType || debt.interestType === "none") {
+      badges.push(<span key="interest" className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/20 text-[9px] font-bold">💚 ดอกเบี้ย 0%</span>);
+    } else if (debt.interestType === "flat_rate") {
+      badges.push(<span key="interest" className="px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-300 border border-purple-500/20 text-[9px] font-bold">📌 ดอกคงที่ {debt.interestRate}%{debt.interestRatePeriod === "month" ? "/เดือน" : "/ปี"}</span>);
+    } else if (debt.interestType === "effective_rate") {
+      badges.push(<span key="interest" className="px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-300 border border-blue-500/20 text-[9px] font-bold">📉 ลดต้นลดดอก {debt.interestRate}%{debt.interestRatePeriod === "month" ? "/เดือน" : "/ปี"}</span>);
+    } else if (debt.interestType === "step_rate") {
+      badges.push(<span key="interest" className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/20 text-[9px] font-bold">📈 {debt.stepRates?.firstPeriodYears || 3}ปีแรก {debt.stepRates?.firstPeriodRate}% แล้ว {debt.stepRates?.afterPeriodRate}%</span>);
+    }
+
+    // Payment cycle
+    if (debt.paymentCycle === "monthly_day") {
+      badges.push(<span key="cycle" className="px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/20 text-[9px] font-bold">📅 ทุกวันที่ {debt.paymentCycleDay || 30}</span>);
+    } else if (debt.paymentCycle === "month_end") {
+      badges.push(<span key="cycle" className="px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/20 text-[9px] font-bold">📅 ทุกสิ้นเดือน</span>);
+    } else if (debt.paymentCycle === "every_30_days") {
+      badges.push(<span key="cycle" className="px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/20 text-[9px] font-bold">📅 ทุก 30 วัน</span>);
+    } else if (debt.paymentCycle === "weekly") {
+      badges.push(<span key="cycle" className="px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/20 text-[9px] font-bold">📅 ทุกสัปดาห์</span>);
+    } else if (debt.paymentCycle === "custom" && debt.customPaymentCycleNote) {
+      badges.push(<span key="cycle" className="px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/20 text-[9px] font-bold">📅 {debt.customPaymentCycleNote}</span>);
+    }
+
+    return badges;
+  };
 
   // Helper to render Category Icon
   const renderCategoryIcon = (catName?: string) => {
@@ -234,6 +420,40 @@ export default function DebtManager({
     return Object.values(activeMap);
   }, [debts]);
 
+  // Helper to recalculate principal and interest breakdown
+  const recalculatePaymentBreakdown = (debt: Debt | undefined, totalStr: string) => {
+    const total = parseFloat(totalStr);
+    if (isNaN(total) || total <= 0) {
+      setPaymentPrincipalAmount("");
+      setPaymentInterestAmount("");
+      return;
+    }
+
+    if (!debt || !debt.interestType || debt.interestType === "none") {
+      setPaymentPrincipalAmount(total.toString());
+      setPaymentInterestAmount("0");
+      return;
+    }
+
+    // Estimate monthly interest
+    let rate = 0;
+    if (debt.interestType === "flat_rate" || debt.interestType === "effective_rate") {
+      rate = debt.interestRate || 0;
+    } else if (debt.interestType === "step_rate") {
+      rate = debt.stepRates?.firstPeriodRate || 2.5;
+    }
+
+    const isMonthly = debt.interestRatePeriod === "month";
+    const monthlyRateFraction = isMonthly ? rate / 100 : (rate / 100) / 12;
+    const estimatedInterest = Math.round(debt.remainingAmount * monthlyRateFraction);
+
+    const clampedInterest = Math.min(estimatedInterest, total);
+    const calculatedPrincipal = Math.max(0, total - clampedInterest);
+
+    setPaymentInterestAmount(clampedInterest.toString());
+    setPaymentPrincipalAmount(calculatedPrincipal.toString());
+  };
+
   // Create New Debt Contract
   const handleCreateDebt = async (e: FormEvent) => {
     e.preventDefault();
@@ -271,20 +491,33 @@ export default function DebtManager({
       }
     }
 
+    const userDisplayName = currentUser?.trim() || "ผู้ใช้";
     const primaryName = type === "borrowed" ? lender : borrower;
 
     const newDebt: Debt = {
       id: "debt-" + Date.now(),
       type,
       creditorDebtorName: primaryName,
-      lenderName: type === "borrowed" ? lender : (lender || "ฉัน (ผู้ให้กู้)"),
-      borrowerName: type === "lent" ? borrower : (borrower || "ฉัน (ผู้กู้)"),
+      lenderName: type === "borrowed" ? lender : (lender || userDisplayName),
+      borrowerName: type === "lent" ? borrower : (borrower || userDisplayName),
       category: category || "สินเชื่อส่วนบุคคล / สินเชื่อธนาคาร",
       amount: debtAmount,
       remainingAmount: debtAmount,
       description: description.trim() || undefined,
       dueDate: dueDate || undefined,
       status: "active",
+      loanTermType,
+      interestType,
+      interestRate: parseFloat(interestRate) || 0,
+      interestRatePeriod,
+      stepRates: interestType === "step_rate" ? {
+        firstPeriodYears: parseFloat(stepFirstPeriodYears) || 3,
+        firstPeriodRate: parseFloat(stepFirstRate) || 2.5,
+        afterPeriodRate: parseFloat(stepAfterRate) || 5.75,
+      } : undefined,
+      paymentCycle,
+      paymentCycleDay: parseInt(paymentCycleDay) || 30,
+      customPaymentCycleNote: customPaymentCycleNote.trim() || undefined,
       createdAt: new Date().toISOString(),
     };
 
@@ -296,6 +529,12 @@ export default function DebtManager({
     setAmount("");
     setDescription("");
     setDueDate("");
+    setInterestRate("0");
+    setInterestType("none");
+    setLoanTermType("short_term");
+    setPaymentCycle("monthly_day");
+    setPaymentCycleDay("30");
+    setCustomPaymentCycleNote("");
     setLinkToWallet(false);
     setShowAddForm(false);
   };
@@ -305,12 +544,15 @@ export default function DebtManager({
     setPayingGroupKey(groupKey);
     const grp = activeDebtGroups.find(g => g.groupKey === groupKey);
     if (grp && grp.debts.length > 0) {
-      // Pick first active debt in group by default or group auto-pay
-      setPayingDebtId(grp.debts[0].id);
-      setPaymentAmount(grp.debts[0].remainingAmount.toString());
+      const selectedD = grp.debts[0];
+      setPayingDebtId(selectedD.id);
+      setPaymentAmount(selectedD.remainingAmount.toString());
+      recalculatePaymentBreakdown(selectedD, selectedD.remainingAmount.toString());
     } else {
       setPayingDebtId(null);
       setPaymentAmount("");
+      setPaymentPrincipalAmount("");
+      setPaymentInterestAmount("");
     }
     setPaymentDate(new Date().toISOString().split("T")[0]);
     setPaymentNote("");
@@ -329,6 +571,7 @@ export default function DebtManager({
     setPayingGroupKey(gKey);
     setPayingDebtId(debt.id);
     setPaymentAmount(debt.remainingAmount.toString());
+    recalculatePaymentBreakdown(debt, debt.remainingAmount.toString());
     setPaymentDate(new Date().toISOString().split("T")[0]);
     setPaymentNote("");
     if (wallets.length > 0) {
@@ -344,6 +587,14 @@ export default function DebtManager({
     const payAmt = parseFloat(paymentAmount);
     if (isNaN(payAmt) || payAmt <= 0) {
       alert("กรุณากรอกจำนวนเงินชำระหนี้ที่มากกว่า 0");
+      return;
+    }
+
+    const principalAmt = parseFloat(paymentPrincipalAmount) || 0;
+    const interestAmt = parseFloat(paymentInterestAmount) || 0;
+
+    if (Math.abs((principalAmt + interestAmt) - payAmt) > 0.01) {
+      alert(`⚠️ ยอดชำระรวม (฿${payAmt.toLocaleString()}) ต้องเท่ากับ เงินต้น (฿${principalAmt.toLocaleString()}) + ดอกเบี้ย (฿${interestAmt.toLocaleString()})\n\nปัจจุบันรวมได้: ฿${(principalAmt + interestAmt).toLocaleString()}`);
       return;
     }
 
@@ -364,12 +615,11 @@ export default function DebtManager({
       targetDebt = currentGroup.debts.find(d => d.id === payingDebtId);
     }
     if (!targetDebt) {
-      // Default to oldest active debt in group
       targetDebt = currentGroup.debts[0];
     }
 
-    if (payAmt > targetDebt.remainingAmount) {
-      alert(`⚠️ จำนวนเงินชำระหนี้สูงกว่ายอดหนี้คงค้างของสัญญานี้ (ยอดคงค้าง: ฿${targetDebt.remainingAmount.toLocaleString()})`);
+    if (principalAmt > targetDebt.remainingAmount) {
+      alert(`⚠️ ยอดชำระเงินต้น (฿${principalAmt.toLocaleString()}) สูงกว่ายอดเงินต้นคงค้างของสัญญานี้ (ยอดคงค้าง: ฿${targetDebt.remainingAmount.toLocaleString()})`);
       return;
     }
 
@@ -387,6 +637,8 @@ export default function DebtManager({
       id: "pay-" + Date.now(),
       debtId: targetDebt.id,
       amount: payAmt,
+      principalAmount: principalAmt,
+      interestAmount: interestAmt,
       walletId: paymentWalletId,
       date: paymentDate,
       note: paymentNote.trim() || undefined,
@@ -399,6 +651,8 @@ export default function DebtManager({
     setPayingGroupKey(null);
     setPayingDebtId(null);
     setPaymentAmount("");
+    setPaymentPrincipalAmount("");
+    setPaymentInterestAmount("");
     setPaymentNote("");
   };
 
@@ -626,37 +880,55 @@ export default function DebtManager({
 
             {/* Lender Name */}
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5">
-                {type === "borrowed" ? "🏦 ชื่อเจ้าหนี้ (บุคคล/ธนาคาร/สถาบันการเงิน) *" : "👤 ชื่อผู้ให้กู้ (เรา หรือชื่อตัวแทน)"}
-              </label>
+              <div className="flex justify-between items-center mb-1.5">
+                <label className="block text-xs font-bold text-slate-300">
+                  {type === "borrowed" ? "🏦 ชื่อเจ้าหนี้ (บุคคล/ธนาคาร/สถาบันการเงิน) *" : "👤 ชื่อผู้ให้กู้ (เรา หรือชื่อตัวแทน)"}
+                </label>
+                <span className="text-[10px] text-slate-400">🔍 พิมพ์ค้นหาประวัติได้</span>
+              </div>
               <input
                 type="text"
                 value={lenderName}
                 onChange={(e) => setLenderName(e.target.value)}
-                placeholder={type === "borrowed" ? "เช่น ธนาคารกสิกรไทย, อิออน, น้าสมชาย" : "เช่น ฉัน (ผู้ให้กู้)"}
+                list="debt-lender-history-list"
+                placeholder={type === "borrowed" ? "พิมพ์ค้นหาเจ้าหนี้ เช่น ธนาคารกสิกรไทย, น้าสมชาย" : `เช่น ${currentUser || "ผู้ใช้"}`}
                 className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white placeholder-slate-500 focus:outline-hidden text-xs font-medium"
                 required={type === "borrowed"}
               />
+              <datalist id="debt-lender-history-list">
+                {lenderHistory.map((name, i) => (
+                  <option key={i} value={name} />
+                ))}
+              </datalist>
             </div>
 
             {/* Borrower Name */}
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5">
-                {type === "lent" ? "👤 ชื่อลูกหนี้ (ผู้กู้ยืมเงินเรา) *" : "👤 ชื่อผู้กู้ (เรา หรือชื่อบัญชี)"}
-              </label>
+              <div className="flex justify-between items-center mb-1.5">
+                <label className="block text-xs font-bold text-slate-300">
+                  {type === "lent" ? "👤 ชื่อลูกหนี้ (ผู้กู้ยืมเงินเรา) *" : "👤 ชื่อผู้กู้ (เรา หรือชื่อบัญชี)"}
+                </label>
+                <span className="text-[10px] text-slate-400">🔍 พิมพ์ค้นหาประวัติได้</span>
+              </div>
               <input
                 type="text"
                 value={borrowerName}
                 onChange={(e) => setBorrowerName(e.target.value)}
-                placeholder={type === "lent" ? "เช่น เพื่อนสนิทอั้ม, สมยศ, สมชาย" : "เช่น ฉัน (ผู้กู้)"}
+                list="debt-borrower-history-list"
+                placeholder={type === "lent" ? "พิมพ์ค้นหาลูกหนี้ เช่น นายสมยศ, เพื่อนอั้ม" : `เช่น ${currentUser || "ผู้ใช้"}`}
                 className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white placeholder-slate-500 focus:outline-hidden text-xs font-medium"
                 required={type === "lent"}
               />
+              <datalist id="debt-borrower-history-list">
+                {borrowerHistory.map((name, i) => (
+                  <option key={i} value={name} />
+                ))}
+              </datalist>
             </div>
 
             {/* Amount */}
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5">จำนวนเงินกู้ยืม (บาท) *</label>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">จำนวนเงินกู้ยืมเริ่มต้น (บาท) *</label>
               <input
                 type="number"
                 step="any"
@@ -668,9 +940,201 @@ export default function DebtManager({
               />
             </div>
 
+            {/* Loan Term Type (กู้ระยะสั้น / กู้ระยะยาว) */}
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-2">ระยะเวลาเงินกู้ยืม *</label>
+              <div className="grid grid-cols-2 gap-2 p-1.5 bg-black/40 rounded-2xl border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setLoanTermType("short_term")}
+                  className={`py-2 rounded-xl text-xs font-bold transition-all ${
+                    loanTermType === "short_term" ? "bg-amber-500 text-slate-950 font-extrabold shadow-md" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  ⚡ กู้ระยะสั้น (&lt; 1 ปี)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLoanTermType("long_term")}
+                  className={`py-2 rounded-xl text-xs font-bold transition-all ${
+                    loanTermType === "long_term" ? "bg-indigo-600 text-white font-extrabold shadow-md" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  🏛️ กู้ระยะยาว (≥ 1 ปี)
+                </button>
+              </div>
+            </div>
+
+            {/* Interest System */}
+            <div className="md:col-span-2 bg-black/30 p-4 rounded-2xl border border-white/10 space-y-3">
+              <label className="block text-xs font-extrabold text-indigo-300">
+                📈 ระบบดอกเบี้ยและอัตราดอกเบี้ย
+              </label>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setInterestType("none")}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all text-left ${
+                    interestType === "none" ? "bg-emerald-500/20 border-emerald-500 text-emerald-300" : "bg-white/5 border-white/10 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  💚 ไม่มีดอกเบี้ย (0%)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInterestType("flat_rate")}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all text-left ${
+                    interestType === "flat_rate" ? "bg-purple-500/20 border-purple-500 text-purple-300" : "bg-white/5 border-white/10 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  📌 ดอกเบี้ยคงที่ (Flat Rate)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInterestType("effective_rate")}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all text-left ${
+                    interestType === "effective_rate" ? "bg-blue-500/20 border-blue-500 text-blue-300" : "bg-white/5 border-white/10 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  📉 ลดต้นลดดอก (Effective)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInterestType("step_rate")}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all text-left ${
+                    interestType === "step_rate" ? "bg-amber-500/20 border-amber-500 text-amber-300" : "bg-white/5 border-white/10 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  📈 ช่วง 3 ปีแรก / หลังจากนั้น
+                </button>
+              </div>
+
+              {/* Rates input based on interestType */}
+              {(interestType === "flat_rate" || interestType === "effective_rate") && (
+                <div className="flex items-center gap-2 pt-2 animate-fade-in">
+                  <div className="flex-1">
+                    <label className="block text-[10px] text-slate-400 font-bold mb-1">อัตราดอกเบี้ย (%)</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={interestRate}
+                      onChange={(e) => setInterestRate(e.target.value)}
+                      placeholder="เช่น 5.5"
+                      className="w-full px-3 py-2 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs font-bold"
+                    />
+                  </div>
+                  <div className="w-36">
+                    <label className="block text-[10px] text-slate-400 font-bold mb-1">หน่วยเวลา</label>
+                    <select
+                      value={interestRatePeriod}
+                      onChange={(e) => setInterestRatePeriod(e.target.value as "year" | "month")}
+                      className="w-full px-3 py-2 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs font-bold cursor-pointer"
+                    >
+                      <option value="year">% ต่อปี</option>
+                      <option value="month">% ต่อเดือน</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {interestType === "step_rate" && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 animate-fade-in">
+                  <div>
+                    <label className="block text-[10px] text-slate-400 font-bold mb-1">จำนวนปีช่วงแรก (ปี)</label>
+                    <input
+                      type="number"
+                      value={stepFirstPeriodYears}
+                      onChange={(e) => setStepFirstPeriodYears(e.target.value)}
+                      placeholder="3"
+                      className="w-full px-3 py-2 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 font-bold mb-1">ดอกเบี้ยช่วงแรก (% ต่อปี)</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={stepFirstRate}
+                      onChange={(e) => setStepFirstRate(e.target.value)}
+                      placeholder="2.50"
+                      className="w-full px-3 py-2 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs font-bold text-amber-300"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 font-bold mb-1">ดอกเบี้ยหลังจากนั้น (% ต่อปี)</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={stepAfterRate}
+                      onChange={(e) => setStepAfterRate(e.target.value)}
+                      placeholder="5.75"
+                      className="w-full px-3 py-2 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs font-bold text-rose-300"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Payment Schedule / Cycle */}
+            <div className="md:col-span-2 bg-black/30 p-4 rounded-2xl border border-white/10 space-y-3">
+              <label className="block text-xs font-extrabold text-emerald-300">
+                📅 กำหนดรอบการชำระเงิน (Cycle)
+              </label>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+                {[
+                  { id: "monthly_day", label: "ทุกวันที่ระบุ" },
+                  { id: "month_end", label: "ทุกวันสิ้นเดือน" },
+                  { id: "every_30_days", label: "ทุก 30 วัน" },
+                  { id: "weekly", label: "ทุกสัปดาห์" },
+                  { id: "custom", label: "กำหนดเอง" },
+                  { id: "none", label: "ชำระตามสะดวก" },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setPaymentCycle(item.id as any)}
+                    className={`py-2 px-2.5 rounded-xl text-[11px] font-bold border transition-all text-center ${
+                      paymentCycle === item.id ? "bg-emerald-500/20 border-emerald-500 text-emerald-300" : "bg-white/5 border-white/10 text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              {paymentCycle === "monthly_day" && (
+                <div className="flex items-center gap-3 pt-1 animate-fade-in">
+                  <span className="text-xs text-slate-300 font-semibold">ชำระทุกวันที่:</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="31"
+                    value={paymentCycleDay}
+                    onChange={(e) => setPaymentCycleDay(e.target.value)}
+                    className="w-20 px-3 py-1.5 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs font-bold text-center"
+                  />
+                  <span className="text-xs text-slate-400">ของทุกเดือน (เช่น วันที่ 30 หรือ วันที่ 5)</span>
+                </div>
+              )}
+
+              {paymentCycle === "custom" && (
+                <div className="pt-1 animate-fade-in">
+                  <input
+                    type="text"
+                    value={customPaymentCycleNote}
+                    onChange={(e) => setCustomPaymentCycleNote(e.target.value)}
+                    placeholder="ระบุเงื่อนไขรอบชำระ เช่น ชำระทุกไตรมาส, ทุกๆ 2 เดือน"
+                    className="w-full px-3 py-2 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs font-semibold"
+                  />
+                </div>
+              )}
+            </div>
+
             {/* Due Date */}
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5">📅 วันครบกำหนดชำระ (ถ้ามี)</label>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">📅 วันครบกำหนดชำระงวดถัดไป / วันหมดสัญญา</label>
               <input
                 type="date"
                 value={dueDate}
@@ -751,6 +1215,380 @@ export default function DebtManager({
         </form>
       )}
 
+      {/* 3.5 Edit Debt Contract Modal */}
+      {editingDebt && (
+        <form id="edit-debt-form" onSubmit={handleUpdateDebtSubmit} className="bg-[#111827] border border-amber-500/40 p-6 rounded-3xl shadow-2xl space-y-5 animate-scale-up relative">
+          <div className="flex justify-between items-center pb-3 border-b border-amber-500/30">
+            <h3 className="font-extrabold text-white text-base flex items-center gap-2">
+              <Edit className="w-5 h-5 text-amber-400" />
+              <span>แก้ไขสัญญาเงินกู้ยืม / หนี้สิน: <span className="text-emerald-400">{editingDebt.creditorDebtorName}</span></span>
+            </h3>
+            <button
+              type="button"
+              onClick={() => setEditingDebt(null)}
+              className="text-slate-400 hover:text-white text-xs font-bold"
+            >
+              ปิด [X]
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Debt type selection */}
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-2">ประเภทสัญญาหนี้สิน *</label>
+              <div className="grid grid-cols-2 gap-2 p-1.5 bg-black/40 rounded-2xl border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setEditType("borrowed")}
+                  className={`py-2 rounded-xl text-xs font-extrabold transition-all ${
+                    editType === "borrowed" ? "bg-rose-500 text-white shadow-md" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  🔴 เรายืมเขา (เราเป็นลูกหนี้)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditType("lent")}
+                  className={`py-2 rounded-xl text-xs font-extrabold transition-all ${
+                    editType === "lent" ? "bg-emerald-500 text-white shadow-md" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  🟢 เขามายืมเรา (เขาเป็นลูกหนี้)
+                </button>
+              </div>
+            </div>
+
+            {/* Category selection */}
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-2">ประเภทหนี้สิน / วัตถุประสงค์ *</label>
+              <select
+                value={editCategory}
+                onChange={(e) => setEditCategory(e.target.value)}
+                className="w-full px-3 py-2.5 bg-[#1f2937] border border-white/10 rounded-2xl text-white text-xs font-semibold focus:outline-hidden focus:border-amber-500 cursor-pointer"
+                required
+              >
+                {DEBT_CATEGORIES.map((cat) => (
+                  <option key={cat.id} value={cat.name}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Lender Name */}
+            <div>
+              <div className="flex justify-between items-center mb-1.5">
+                <label className="block text-xs font-bold text-slate-300">
+                  {editType === "borrowed" ? "🏦 ชื่อเจ้าหนี้ (บุคคล/ธนาคาร/สถาบันการเงิน) *" : "👤 ชื่อผู้ให้กู้ (เรา หรือชื่อตัวแทน)"}
+                </label>
+                <span className="text-[10px] text-slate-400">🔍 ค้นหาประวัติ</span>
+              </div>
+              <input
+                type="text"
+                value={editLenderName}
+                onChange={(e) => setEditLenderName(e.target.value)}
+                list="debt-lender-history-list"
+                placeholder={editType === "borrowed" ? "เช่น ธนาคารกสิกรไทย, อิออน, น้าสมชาย" : `เช่น ${currentUser || "ผู้ใช้"}`}
+                className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white placeholder-slate-500 focus:outline-hidden text-xs font-medium"
+                required={editType === "borrowed"}
+              />
+            </div>
+
+            {/* Borrower Name */}
+            <div>
+              <div className="flex justify-between items-center mb-1.5">
+                <label className="block text-xs font-bold text-slate-300">
+                  {editType === "lent" ? "👤 ชื่อลูกหนี้ (ผู้กู้ยืมเงินเรา) *" : "👤 ชื่อผู้กู้ (เรา หรือชื่อบัญชี)"}
+                </label>
+                <span className="text-[10px] text-slate-400">🔍 ค้นหาประวัติ</span>
+              </div>
+              <input
+                type="text"
+                value={editBorrowerName}
+                onChange={(e) => setEditBorrowerName(e.target.value)}
+                list="debt-borrower-history-list"
+                placeholder={editType === "lent" ? "เช่น เพื่อนสนิทอั้ม, สมยศ, สมชาย" : `เช่น ${currentUser || "ผู้ใช้"}`}
+                className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white placeholder-slate-500 focus:outline-hidden text-xs font-medium"
+                required={editType === "lent"}
+              />
+            </div>
+
+            {/* Original Amount */}
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">ยอดกู้ยืมรวมเริ่มต้น (บาท) *</label>
+              <input
+                type="number"
+                step="any"
+                value={editAmount}
+                onChange={(e) => setEditAmount(e.target.value)}
+                placeholder="0.00"
+                className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white focus:outline-hidden text-xs font-bold text-amber-400"
+                required
+              />
+            </div>
+
+            {/* Remaining Amount */}
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">ยอดค้างชำระคงเหลือปัจจุบัน (บาท) *</label>
+              <input
+                type="number"
+                step="any"
+                value={editRemainingAmount}
+                onChange={(e) => setEditRemainingAmount(e.target.value)}
+                placeholder="0.00"
+                className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white focus:outline-hidden text-xs font-bold text-rose-400"
+                required
+              />
+            </div>
+
+            {/* Due Date */}
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">📅 วันครบกำหนดชำระ (ถ้ามี)</label>
+              <input
+                type="date"
+                value={editDueDate}
+                onChange={(e) => setEditDueDate(e.target.value)}
+                className="w-full px-3 py-2 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs cursor-pointer focus:outline-hidden"
+              />
+            </div>
+
+            {/* Edit Loan Term Type */}
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-2">ระยะเวลาเงินกู้ยืม *</label>
+              <div className="grid grid-cols-2 gap-2 p-1.5 bg-black/40 rounded-2xl border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setEditLoanTermType("short_term")}
+                  className={`py-2 rounded-xl text-xs font-bold transition-all ${
+                    editLoanTermType === "short_term" ? "bg-amber-500 text-slate-950 font-extrabold shadow-md" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  ⚡ กู้ระยะสั้น (&lt; 1 ปี)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditLoanTermType("long_term")}
+                  className={`py-2 rounded-xl text-xs font-bold transition-all ${
+                    editLoanTermType === "long_term" ? "bg-indigo-600 text-white font-extrabold shadow-md" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  🏛️ กู้ระยะยาว (≥ 1 ปี)
+                </button>
+              </div>
+            </div>
+
+            {/* Edit Interest System */}
+            <div className="md:col-span-2 bg-black/30 p-4 rounded-2xl border border-white/10 space-y-3">
+              <label className="block text-xs font-extrabold text-indigo-300">
+                📈 ระบบดอกเบี้ยและอัตราดอกเบี้ย
+              </label>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditInterestType("none")}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all text-left ${
+                    editInterestType === "none" ? "bg-emerald-500/20 border-emerald-500 text-emerald-300" : "bg-white/5 border-white/10 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  💚 ไม่มีดอกเบี้ย (0%)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditInterestType("flat_rate")}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all text-left ${
+                    editInterestType === "flat_rate" ? "bg-purple-500/20 border-purple-500 text-purple-300" : "bg-white/5 border-white/10 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  📌 ดอกเบี้ยคงที่ (Flat Rate)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditInterestType("effective_rate")}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all text-left ${
+                    editInterestType === "effective_rate" ? "bg-blue-500/20 border-blue-500 text-blue-300" : "bg-white/5 border-white/10 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  📉 ลดต้นลดดอก (Effective)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditInterestType("step_rate")}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all text-left ${
+                    editInterestType === "step_rate" ? "bg-amber-500/20 border-amber-500 text-amber-300" : "bg-white/5 border-white/10 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  📈 ช่วง 3 ปีแรก / หลังจากนั้น
+                </button>
+              </div>
+
+              {(editInterestType === "flat_rate" || editInterestType === "effective_rate") && (
+                <div className="flex items-center gap-2 pt-2 animate-fade-in">
+                  <div className="flex-1">
+                    <label className="block text-[10px] text-slate-400 font-bold mb-1">อัตราดอกเบี้ย (%)</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={editInterestRate}
+                      onChange={(e) => setEditInterestRate(e.target.value)}
+                      placeholder="เช่น 5.5"
+                      className="w-full px-3 py-2 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs font-bold"
+                    />
+                  </div>
+                  <div className="w-36">
+                    <label className="block text-[10px] text-slate-400 font-bold mb-1">หน่วยเวลา</label>
+                    <select
+                      value={editInterestRatePeriod}
+                      onChange={(e) => setEditInterestRatePeriod(e.target.value as "year" | "month")}
+                      className="w-full px-3 py-2 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs font-bold cursor-pointer"
+                    >
+                      <option value="year">% ต่อปี</option>
+                      <option value="month">% ต่อเดือน</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {editInterestType === "step_rate" && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 animate-fade-in">
+                  <div>
+                    <label className="block text-[10px] text-slate-400 font-bold mb-1">จำนวนปีช่วงแรก (ปี)</label>
+                    <input
+                      type="number"
+                      value={editStepFirstPeriodYears}
+                      onChange={(e) => setEditStepFirstPeriodYears(e.target.value)}
+                      placeholder="3"
+                      className="w-full px-3 py-2 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 font-bold mb-1">ดอกเบี้ยช่วงแรก (% ต่อปี)</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={editStepFirstRate}
+                      onChange={(e) => setEditStepFirstRate(e.target.value)}
+                      placeholder="2.50"
+                      className="w-full px-3 py-2 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs font-bold text-amber-300"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 font-bold mb-1">ดอกเบี้ยหลังจากนั้น (% ต่อปี)</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={editStepAfterRate}
+                      onChange={(e) => setEditStepAfterRate(e.target.value)}
+                      placeholder="5.75"
+                      className="w-full px-3 py-2 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs font-bold text-rose-300"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Edit Payment Schedule / Cycle */}
+            <div className="md:col-span-2 bg-black/30 p-4 rounded-2xl border border-white/10 space-y-3">
+              <label className="block text-xs font-extrabold text-emerald-300">
+                📅 กำหนดรอบการชำระเงิน (Cycle)
+              </label>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+                {[
+                  { id: "monthly_day", label: "ทุกวันที่ระบุ" },
+                  { id: "month_end", label: "ทุกวันสิ้นเดือน" },
+                  { id: "every_30_days", label: "ทุก 30 วัน" },
+                  { id: "weekly", label: "ทุกสัปดาห์" },
+                  { id: "custom", label: "กำหนดเอง" },
+                  { id: "none", label: "ชำระตามสะดวก" },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setEditPaymentCycle(item.id as any)}
+                    className={`py-2 px-2.5 rounded-xl text-[11px] font-bold border transition-all text-center ${
+                      editPaymentCycle === item.id ? "bg-emerald-500/20 border-emerald-500 text-emerald-300" : "bg-white/5 border-white/10 text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              {editPaymentCycle === "monthly_day" && (
+                <div className="flex items-center gap-3 pt-1 animate-fade-in">
+                  <span className="text-xs text-slate-300 font-semibold">ชำระทุกวันที่:</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="31"
+                    value={editPaymentCycleDay}
+                    onChange={(e) => setEditPaymentCycleDay(e.target.value)}
+                    className="w-20 px-3 py-1.5 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs font-bold text-center"
+                  />
+                  <span className="text-xs text-slate-400">ของทุกเดือน</span>
+                </div>
+              )}
+
+              {editPaymentCycle === "custom" && (
+                <div className="pt-1 animate-fade-in">
+                  <input
+                    type="text"
+                    value={editCustomPaymentCycleNote}
+                    onChange={(e) => setEditCustomPaymentCycleNote(e.target.value)}
+                    placeholder="ระบุเงื่อนไขรอบชำระ"
+                    className="w-full px-3 py-2 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs font-semibold"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Status */}
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">สถานะสัญญา *</label>
+              <select
+                value={editStatus}
+                onChange={(e) => setEditStatus(e.target.value as "active" | "paid")}
+                className="w-full px-3 py-2 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs font-bold cursor-pointer focus:outline-hidden"
+              >
+                <option value="active">📋 ยังชำระไม่หมด (ค้างชำระอยู่)</option>
+                <option value="paid">✅ ชำระหมดเรียบร้อยแล้ว</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Description */}
+          <div>
+            <label className="block text-xs font-bold text-slate-300 mb-1.5">หมายเหตุ / รายละเอียดสัญญาเพิ่มเติม</label>
+            <input
+              type="text"
+              value={editDescription}
+              onChange={(e) => setEditDescription(e.target.value)}
+              placeholder="เช่น เลขที่สัญญา #1234, ดอกเบี้ย 1.5% ต่อปี, ซื้อสินค้า"
+              className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white focus:outline-hidden text-xs"
+            />
+          </div>
+
+          {/* Form buttons */}
+          <div className="flex gap-2 justify-end pt-2 border-t border-white/10">
+            <button
+              type="button"
+              onClick={() => setEditingDebt(null)}
+              className="py-2 px-4 bg-white/10 hover:bg-white/15 text-slate-300 font-bold rounded-xl text-xs cursor-pointer"
+            >
+              ยกเลิก
+            </button>
+            <button
+              type="submit"
+              className="py-2 px-5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold rounded-xl text-xs flex items-center gap-1.5 shadow-md cursor-pointer"
+            >
+              <Check className="w-4 h-4" />
+              บันทึกการแก้ไขสัญญา
+            </button>
+          </div>
+        </form>
+      )}
+
       {/* 4. Repayment Form Modal (Group-based & Individual) */}
       {payingGroupKey && (
         <form id="repay-debt-form" onSubmit={handlePaySubmit} className="bg-[#111827] border border-indigo-500/40 p-6 rounded-3xl shadow-2xl space-y-4 animate-scale-up">
@@ -817,16 +1655,126 @@ export default function DebtManager({
 
             {/* Payment Amount */}
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5">ยอดเงินที่ชำระ (บาท) *</label>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">ยอดเงินรวมที่ชำระงวดนี้ (บาท) *</label>
               <input
                 type="number"
                 step="any"
                 value={paymentAmount}
-                onChange={(e) => setPaymentAmount(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPaymentAmount(val);
+                  const grp = activeDebtGroups.find(g => g.groupKey === payingGroupKey);
+                  const d = grp?.debts.find(item => item.id === payingDebtId) || grp?.debts[0];
+                  recalculatePaymentBreakdown(d, val);
+                }}
                 placeholder="0.00"
                 className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white focus:outline-hidden text-xs font-bold text-emerald-400"
                 required
               />
+            </div>
+
+            {/* Principal & Interest Breakdown */}
+            <div className="md:col-span-2 bg-black/40 p-4 rounded-2xl border border-indigo-500/30 space-y-3">
+              <div className="flex justify-between items-center">
+                <span className="text-xs font-extrabold text-indigo-300 flex items-center gap-1.5">
+                  <Coins className="w-4 h-4 text-amber-400" />
+                  <span>จัดสรรยอดชำระ: เงินต้น / ดอกเบี้ย</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const grp = activeDebtGroups.find(g => g.groupKey === payingGroupKey);
+                    const d = grp?.debts.find(item => item.id === payingDebtId) || grp?.debts[0];
+                    recalculatePaymentBreakdown(d, paymentAmount);
+                  }}
+                  className="text-[10px] text-emerald-400 hover:underline font-bold"
+                >
+                  ⚡ คำนวณตามดอกเบี้ยสัญญาทันที
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-300 mb-1">
+                    💵 ยอดชำระเงินต้น (บาท) *
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={paymentPrincipalAmount}
+                    onChange={(e) => {
+                      const p = e.target.value;
+                      setPaymentPrincipalAmount(p);
+                      const total = parseFloat(paymentAmount) || 0;
+                      const pNum = parseFloat(p) || 0;
+                      setPaymentInterestAmount(Math.max(0, total - pNum).toString());
+                    }}
+                    placeholder="0.00"
+                    className="w-full px-3 py-2 bg-[#1f2937] border border-emerald-500/40 rounded-xl text-emerald-300 focus:outline-hidden text-xs font-bold"
+                    required
+                  />
+                  <span className="text-[10px] text-slate-400 block mt-1">
+                    (ส่วนนี้จะไปหักลดยอดหนี้คงค้างเริ่มต้น)
+                  </span>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-300 mb-1">
+                    🪙 ยอดชำระดอกเบี้ย (บาท) *
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={paymentInterestAmount}
+                    onChange={(e) => {
+                      const i = e.target.value;
+                      setPaymentInterestAmount(i);
+                      const total = parseFloat(paymentAmount) || 0;
+                      const iNum = parseFloat(i) || 0;
+                      setPaymentPrincipalAmount(Math.max(0, total - iNum).toString());
+                    }}
+                    placeholder="0.00"
+                    className="w-full px-3 py-2 bg-[#1f2937] border border-amber-500/40 rounded-xl text-amber-300 focus:outline-hidden text-xs font-bold"
+                    required
+                  />
+                  <span className="text-[10px] text-slate-400 block mt-1">
+                    (ค่าใช้จ่ายดอกเบี้ยประจำงวด)
+                  </span>
+                </div>
+              </div>
+
+              {/* Summary Calculation */}
+              {(() => {
+                const grp = activeDebtGroups.find(g => g.groupKey === payingGroupKey);
+                const d = grp?.debts.find(item => item.id === payingDebtId) || grp?.debts[0];
+                if (!d) return null;
+
+                const pVal = parseFloat(paymentPrincipalAmount) || 0;
+                const iVal = parseFloat(paymentInterestAmount) || 0;
+                const totalVal = parseFloat(paymentAmount) || 0;
+                const newRemaining = Math.max(0, d.remainingAmount - pVal);
+
+                return (
+                  <div className="bg-indigo-950/40 p-3 rounded-xl border border-indigo-500/20 text-xs space-y-1">
+                    <div className="flex justify-between text-slate-300">
+                      <span>ยอดค้างชำระก่อนจ่าย:</span>
+                      <span className="font-bold">฿{d.remainingAmount.toLocaleString()}</span>
+                    </div>
+                    <div className="flex justify-between text-emerald-400">
+                      <span>หักลดยอดเงินต้น:</span>
+                      <span className="font-bold">- ฿{pVal.toLocaleString()}</span>
+                    </div>
+                    <div className="flex justify-between text-amber-300">
+                      <span>ชำระดอกเบี้ยงวดนี้:</span>
+                      <span className="font-bold">฿{iVal.toLocaleString()}</span>
+                    </div>
+                    <div className="flex justify-between text-white font-extrabold pt-1.5 border-t border-white/10">
+                      <span>ยอดเงินต้นคงเหลือหลังชำระ:</span>
+                      <span className="text-emerald-300">฿{newRemaining.toLocaleString()}</span>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Wallet Selection */}
@@ -1021,6 +1969,7 @@ export default function DebtManager({
                                     {renderCategoryIcon(debt.category)}
                                     <span>{debt.category || "หนี้สิน"}</span>
                                   </span>
+                                  {renderDebtBadges(debt)}
                                   {debt.dueDate && (
                                     <span className={`px-2 py-0.5 rounded-md text-[9px] font-semibold flex items-center gap-1 ${
                                       daysRemaining !== null && daysRemaining <= 0 
@@ -1040,13 +1989,22 @@ export default function DebtManager({
                                 <h4 className="text-xs font-extrabold text-white">{debt.description || debt.creditorDebtorName}</h4>
                               </div>
 
-                              <button
-                                onClick={() => onDeleteDebt(debt.id)}
-                                className="p-1 hover:bg-rose-500/20 rounded text-slate-500 hover:text-rose-400 transition-colors cursor-pointer"
-                                title="ลบสัญญา"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  onClick={() => openEditModal(debt)}
+                                  className="p-1 hover:bg-amber-500/20 rounded text-slate-400 hover:text-amber-400 transition-colors cursor-pointer"
+                                  title="แก้ไขรายละเอียดสัญญา"
+                                >
+                                  <Edit className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => onDeleteDebt(debt.id)}
+                                  className="p-1 hover:bg-rose-500/20 rounded text-slate-500 hover:text-rose-400 transition-colors cursor-pointer"
+                                  title="ลบสัญญา"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             </div>
 
                             {/* Card Numbers */}
@@ -1095,10 +2053,18 @@ export default function DebtManager({
                                     {relatedPayments.map((p) => {
                                       const wName = wallets.find(w => w.id === p.walletId)?.name || "กระเป๋าตัง";
                                       return (
-                                        <li key={p.id} className="flex justify-between bg-black/30 p-1.5 rounded-md border border-white/5">
+                                        <li key={p.id} className="flex justify-between bg-black/30 p-1.5 rounded-md border border-white/5 items-center">
                                           <div>
-                                            <span className="font-bold text-white block">฿{p.amount.toLocaleString()}</span>
+                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                              <span className="font-bold text-white block">฿{p.amount.toLocaleString()}</span>
+                                              {(p.principalAmount !== undefined || p.interestAmount !== undefined) && (
+                                                <span className="text-[8px] text-slate-300 bg-white/10 px-1 py-0.2 rounded font-medium">
+                                                  เงินต้น: ฿{(p.principalAmount ?? p.amount).toLocaleString()} | ดอกเบี้ย: ฿{(p.interestAmount ?? 0).toLocaleString()}
+                                                </span>
+                                              )}
+                                            </div>
                                             <span className="text-[8px] text-slate-400">{p.date} • {wName}</span>
+                                            {p.note && <span className="text-[9px] text-slate-400 block italic">({p.note})</span>}
                                           </div>
                                           <span className="text-emerald-400 font-bold">สำเร็จ</span>
                                         </li>
@@ -1147,6 +2113,7 @@ export default function DebtManager({
                         {renderCategoryIcon(debt.category)}
                         <span>{debt.category || "หนี้สิน"}</span>
                       </span>
+                      {renderDebtBadges(debt)}
                     </div>
 
                     <h4 className="text-sm font-extrabold text-white">{debt.creditorDebtorName}</h4>
@@ -1155,13 +2122,22 @@ export default function DebtManager({
                     )}
                   </div>
 
-                  <button
-                    onClick={() => onDeleteDebt(debt.id)}
-                    className="p-1.5 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 rounded-lg text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
-                    title="ลบสัญญานี้"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => openEditModal(debt)}
+                      className="p-1.5 hover:bg-amber-500/10 border border-transparent hover:border-amber-500/20 rounded-lg text-slate-400 hover:text-amber-400 transition-colors cursor-pointer"
+                      title="แก้ไขสัญญา"
+                    >
+                      <Edit className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => onDeleteDebt(debt.id)}
+                      className="p-1.5 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 rounded-lg text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
+                      title="ลบสัญญานี้"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 {/* Mid card: balances */}
@@ -1232,7 +2208,14 @@ export default function DebtManager({
                           return (
                             <li key={p.id} className="flex justify-between bg-black/20 p-2 rounded-lg border border-white/5 items-center">
                               <div className="space-y-0.5">
-                                <span className="font-bold text-white block">฿{p.amount.toLocaleString()}</span>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-bold text-white block">฿{p.amount.toLocaleString()}</span>
+                                  {(p.principalAmount !== undefined || p.interestAmount !== undefined) && (
+                                    <span className="text-[9px] text-slate-300 bg-white/10 px-1.5 py-0.2 rounded font-medium">
+                                      เงินต้น: ฿{(p.principalAmount ?? p.amount).toLocaleString()} | ดอกเบี้ย: ฿{(p.interestAmount ?? 0).toLocaleString()}
+                                    </span>
+                                  )}
+                                </div>
                                 <span className="text-[9px] text-slate-400 block">
                                   {p.date} • ใช้กระเป๋า: {wName}
                                 </span>

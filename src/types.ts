@@ -14,7 +14,12 @@ export interface Transaction {
   walletId?: string; // For expense/income/transfer (source)
   toWalletId?: string; // For transfer (destination)
   debtId?: string; // Optional field to link with a debt
-  debtPaymentsBreakdown?: { debtId: string; amount: number }[]; // Optional list of multi-debt payments
+  debtPaymentsBreakdown?: {
+    debtId: string;
+    amount: number;
+    principalAmount?: number;
+    interestAmount?: number;
+  }[]; // Optional list of multi-debt payments with principal/interest split
 }
 
 export interface Wallet {
@@ -42,6 +47,8 @@ export interface MonthlyGoal {
   createdAt: string;
 }
 
+export type PaymentCycleType = "monthly_day" | "month_end" | "every_30_days" | "weekly" | "none" | "custom";
+
 export interface Debt {
   id: string;
   type: "borrowed" | "lent"; // "borrowed" = เราเป็นหนี้เขา, "lent" = เขาเป็นหนี้เรา
@@ -55,6 +62,20 @@ export interface Debt {
   dueDate?: string; // YYYY-MM-DD
   status: "active" | "paid";
   createdAt: string;
+
+  // New Interest System & Loan Term Properties
+  loanTermType?: "short_term" | "long_term"; // กู้ระยะสั้น (< 1 ปี หรือหมุนเวียน) / กู้ระยะยาว (>= 1 ปี ขึ้นไป)
+  interestType?: "none" | "flat_rate" | "effective_rate" | "step_rate"; // ประเภทดอกเบี้ย: ไม่มีดอกเบี้ย, ดอกเบี้ยคงที่, ลดต้นลดดอก, หรือ ช่วง 3 ปีแรก / หลังจากนั้น
+  interestRate?: number; // อัตราดอกเบี้ย (% ต่อปี หรือ % ต่อเดือน)
+  interestRatePeriod?: "year" | "month"; // หน่วยอัตราดอกเบี้ย ("year" = % ต่อปี, "month" = % ต่อเดือน)
+  stepRates?: {
+    firstPeriodYears?: number; // เช่น 3 ปีแรก
+    firstPeriodRate?: number; // ดอกเบี้ยช่วงแรก (% ต่อปี)
+    afterPeriodRate?: number; // ดอกเบี้ยช่วงหลังจากนั้น (% ต่อปี)
+  };
+  paymentCycle?: PaymentCycleType; // รอบกำหนดชำระ
+  paymentCycleDay?: number; // เช่น ทุกวันที่ 30 ของทุกเดือน
+  customPaymentCycleNote?: string; // ข้อความอธิบายรอบชำระเพิ่มเติม เช่น "ชำระทุกวันสิ้นเดือน", "ชำระทุก 30 วัน"
 }
 
 export interface DebtCategoryOption {
@@ -79,7 +100,9 @@ export const DEBT_CATEGORIES: DebtCategoryOption[] = [
 export interface DebtPayment {
   id: string;
   debtId: string;
-  amount: number;
+  amount: number; // ยอดรวมชำระ
+  principalAmount?: number; // ชำระส่วนเงินต้น
+  interestAmount?: number; // ชำระส่วนดอกเบี้ย
   walletId: string;
   date: string;
   note?: string;

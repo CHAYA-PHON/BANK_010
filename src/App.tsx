@@ -852,8 +852,11 @@ export default function App() {
         const item = newTx.debtPaymentsBreakdown[i];
         const targetDebt = currentDebtsList.find((d) => d.id === item.debtId);
         if (targetDebt) {
-          const paidAmount = item.amount;
-          const newRemaining = Math.max(0, targetDebt.remainingAmount - paidAmount);
+          const paidTotal = item.amount;
+          const principalPaid = item.principalAmount !== undefined ? item.principalAmount : paidTotal;
+          const interestPaid = item.interestAmount !== undefined ? item.interestAmount : 0;
+
+          const newRemaining = Math.max(0, targetDebt.remainingAmount - principalPaid);
           const isPaid = newRemaining <= 0;
           const updatedDebt: Debt = {
             ...targetDebt,
@@ -866,7 +869,9 @@ export default function App() {
           const payment: DebtPayment = {
             id: "pay-tx-" + Date.now() + "-" + i + "-" + Math.random().toString(36).substring(2, 6),
             debtId: item.debtId,
-            amount: paidAmount,
+            amount: paidTotal,
+            principalAmount: principalPaid,
+            interestAmount: interestPaid,
             walletId: newTx.walletId || "",
             date: newTx.date,
             note: newTx.note || `ชำระหนี้ผ่านรายการบันทึก: ${targetDebt.description || targetDebt.creditorDebtorName}`,
@@ -889,8 +894,11 @@ export default function App() {
     } else if (newTx.debtId) {
       const targetDebt = debts.find((d) => d.id === newTx.debtId);
       if (targetDebt) {
-        const paidAmount = newTx.amount;
-        const newRemaining = Math.max(0, targetDebt.remainingAmount - paidAmount);
+        const paidTotal = newTx.amount;
+        const principalPaid = (newTx as any).principalAmount !== undefined ? (newTx as any).principalAmount : paidTotal;
+        const interestPaid = (newTx as any).interestAmount !== undefined ? (newTx as any).interestAmount : 0;
+
+        const newRemaining = Math.max(0, targetDebt.remainingAmount - principalPaid);
         const isPaid = newRemaining <= 0;
         const updatedDebt: Debt = {
           ...targetDebt,
@@ -910,7 +918,9 @@ export default function App() {
         const payment: DebtPayment = {
           id: "pay-tx-" + Date.now(),
           debtId: newTx.debtId,
-          amount: paidAmount,
+          amount: paidTotal,
+          principalAmount: principalPaid,
+          interestAmount: interestPaid,
           walletId: newTx.walletId || "",
           date: newTx.date,
           note: newTx.note || `ชำระหนี้ผ่านรายการบันทึก: ${targetDebt.creditorDebtorName}`,
@@ -1272,7 +1282,8 @@ export default function App() {
 
     const targetDebt = debts.find((d) => d.id === payment.debtId);
     if (targetDebt) {
-      const newRemaining = Math.max(0, targetDebt.remainingAmount - paidAmount);
+      const principalPaid = payment.principalAmount !== undefined ? payment.principalAmount : paidAmount;
+      const newRemaining = Math.max(0, targetDebt.remainingAmount - principalPaid);
       const isPaid = newRemaining <= 0;
       const updatedDebt: Debt = {
         ...targetDebt,
@@ -1289,16 +1300,24 @@ export default function App() {
       }
 
       const isBorrowed = targetDebt.type === "borrowed";
+      const totalPaidCash = payment.amount || paidAmount;
+      const noteDetails = payment.note
+        ? payment.note
+        : payment.principalAmount !== undefined && payment.interestAmount !== undefined
+        ? `เงินต้น: ฿${payment.principalAmount.toLocaleString()} | ดอกเบี้ย: ฿${payment.interestAmount.toLocaleString()}`
+        : `ชำระหนี้: ${targetDebt.creditorDebtorName}`;
+
       const newTx: Transaction = {
         id: "tx-pay-" + Date.now(),
         type: isBorrowed ? "expense" : "income",
-        amount: paidAmount,
+        amount: totalPaidCash,
         category: isBorrowed ? "หนี้สิน (ชำระคืน)" : "หนี้สิน (รับชำระคืน)",
         merchantName: isBorrowed ? `ชำระหนี้คืนแก่ ${targetDebt.creditorDebtorName}` : `รับชำระหนี้คืนจาก ${targetDebt.creditorDebtorName}`,
         date: payment.date,
         time: new Date().toTimeString().slice(0, 5),
-        note: payment.note || `ชำระหนี้รหัส: ${targetDebt.creditorDebtorName}`,
+        note: noteDetails,
         walletId: payment.walletId,
+        debtId: payment.debtId,
         createdAt: new Date().toISOString(),
       };
 
@@ -1333,6 +1352,19 @@ export default function App() {
       }
     } catch (err) {
       console.error("Error deleting debt payments from Firestore:", err);
+    }
+  };
+
+  const handleUpdateDebt = async (updatedDebt: Debt) => {
+    if (!currentUser) return;
+    const userDocId = currentUser.toLowerCase().trim();
+
+    const updatedDebts = debts.map((d) => (d.id === updatedDebt.id ? updatedDebt : d));
+    saveDebts(updatedDebts);
+    try {
+      await setDoc(doc(db, "users", userDocId, "debts", updatedDebt.id), cleanObjectForFirestore(updatedDebt));
+    } catch (err) {
+      console.error("Error updating debt in Firestore:", err);
     }
   };
 
@@ -1760,6 +1792,7 @@ export default function App() {
                     onAddDebt={handleAddDebt}
                     expenseHistoryNames={expenseHistoryNames}
                     incomeHistoryNames={incomeHistoryNames}
+                    currentUser={currentUser}
                   />
                 )}
               </div>
@@ -1861,6 +1894,8 @@ export default function App() {
                 onAddDebt={handleAddDebt}
                 onAddDebtPayment={handleAddDebtPayment}
                 onDeleteDebt={handleDeleteDebt}
+                onUpdateDebt={handleUpdateDebt}
+                currentUser={currentUser}
               />
             )}
           </div>
