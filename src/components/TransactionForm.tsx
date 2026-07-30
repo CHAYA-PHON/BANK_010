@@ -62,6 +62,9 @@ export default function TransactionForm({
   const [paymentCycle, setPaymentCycle] = useState<PaymentCycleType>("monthly_day");
   const [paymentCycleDay, setPaymentCycleDay] = useState<string>("30");
   const [customPaymentCycleNote, setCustomPaymentCycleNote] = useState<string>("");
+  const [minimumMonthlyPayment, setMinimumMonthlyPayment] = useState<string>("");
+  const [principalAmount, setPrincipalAmount] = useState<string>("");
+  const [interestAmount, setInterestAmount] = useState<string>("");
 
   // Calculator states
   const [showCalculator, setShowCalculator] = useState<boolean>(false);
@@ -176,6 +179,8 @@ export default function TransactionForm({
       setWalletId(initialData.walletId || defaultWalletId);
       setToWalletId(initialData.toWalletId || defaultToWalletId);
       setSelectedDebtId(initialData.debtId || "");
+      setPrincipalAmount(initialData.principalAmount !== undefined ? initialData.principalAmount.toString() : "");
+      setInterestAmount(initialData.interestAmount !== undefined ? initialData.interestAmount.toString() : "");
     } else {
       setType("expense");
       setAmount("");
@@ -188,6 +193,8 @@ export default function TransactionForm({
       setWalletId(defaultWalletId);
       setToWalletId(defaultToWalletId);
       setSelectedDebtId("");
+      setPrincipalAmount("");
+      setInterestAmount("");
     }
   }, [initialData, wallets]);
 
@@ -384,6 +391,7 @@ export default function TransactionForm({
           paymentCycle,
           paymentCycleDay: parseInt(paymentCycleDay) || 30,
           customPaymentCycleNote: customPaymentCycleNote.trim() || undefined,
+          minimumMonthlyPayment: parseFloat(minimumMonthlyPayment) || undefined,
         };
         await onAddDebt(newDebt, linkToWallet ? walletId : undefined);
         alert(`บันทึกสร้างรายการหนี้สิน "${primaryName}" เรียบร้อยแล้ว!`);
@@ -391,6 +399,7 @@ export default function TransactionForm({
         setAmount("");
         setNote("");
         setDueDate("");
+        setMinimumMonthlyPayment("");
       }
       return;
     }
@@ -449,6 +458,11 @@ export default function TransactionForm({
       finalCategory = "โอนเงินระหว่างกระเป๋า";
     }
 
+    const pAmt = parseFloat(principalAmount);
+    const iAmt = parseFloat(interestAmount);
+    const hasPrincipal = !isNaN(pAmt) && pAmt >= 0;
+    const hasInterest = !isNaN(iAmt) && iAmt >= 0;
+
     const debtPaymentsBreakdown =
       finalCategory === "ชำระหนี้" && selectedDebtIds.length > 0
         ? selectedDebtIds
@@ -459,7 +473,12 @@ export default function TransactionForm({
                 !isNaN(allocatedVal) && allocatedVal > 0
                   ? allocatedVal
                   : d?.remainingAmount || 0;
-              return { debtId: id, amount: paidAmt };
+              return {
+                debtId: id,
+                amount: paidAmt,
+                principalAmount: hasPrincipal ? pAmt : undefined,
+                interestAmount: hasInterest ? iAmt : undefined,
+              };
             })
             .filter((b) => b.amount > 0)
         : undefined;
@@ -479,6 +498,8 @@ export default function TransactionForm({
         finalCategory === "ชำระหนี้" && selectedDebtIds.length > 0
           ? selectedDebtIds[0]
           : selectedDebtId || undefined,
+      principalAmount: finalCategory === "ชำระหนี้" && hasPrincipal ? pAmt : undefined,
+      interestAmount: finalCategory === "ชำระหนี้" && hasInterest ? iAmt : undefined,
       debtPaymentsBreakdown,
     });
 
@@ -490,6 +511,8 @@ export default function TransactionForm({
       setSelectedDebtId("");
       setSelectedDebtIds([]);
       setDebtAllocations({});
+      setPrincipalAmount("");
+      setInterestAmount("");
     }
   };
 
@@ -1165,6 +1188,21 @@ export default function TransactionForm({
               )}
             </div>
 
+            {/* Minimum Monthly Payment */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-400 mb-1">
+                💳 ยอดชำระขั้นต่ำต่อเดือน (บาท) (ถ้ามี)
+              </label>
+              <input
+                type="number"
+                step="any"
+                value={minimumMonthlyPayment}
+                onChange={(e) => setMinimumMonthlyPayment(e.target.value)}
+                placeholder="เช่น 1,000"
+                className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white focus:outline-hidden text-sm font-bold"
+              />
+            </div>
+
             {/* Due Date */}
             <div>
               <label className="block text-xs font-semibold text-slate-400 mb-1">
@@ -1266,6 +1304,111 @@ export default function TransactionForm({
                 </option>
               ))}
             </select>
+          </div>
+        )}
+
+        {/* Breakdown for Principal & Interest when Category is "ชำระหนี้" or a Debt is selected */}
+        {type !== "transfer" && type !== "debt" && (category === "ชำระหนี้" || selectedDebtIds.length > 0 || selectedDebtId) && (
+          <div className="bg-gradient-to-br from-indigo-950/40 via-slate-900 to-slate-900 border border-indigo-500/30 p-4 rounded-2xl space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-1 border-b border-indigo-500/20 pb-2">
+              <label className="block text-xs font-bold text-indigo-300 flex items-center gap-1.5">
+                <span>💡 ระบุสัดส่วน เงินต้น / ดอกเบี้ย (ถ้ามี)</span>
+              </label>
+              <span className="text-[10px] text-slate-400">
+                ยอดรวมปัจจุบัน: <strong className="text-white">฿{parseFloat(amount) > 0 ? parseFloat(amount).toLocaleString() : "0"}</strong>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  🏛️ ยอดเงินต้น (บาท)
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={principalAmount}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setPrincipalAmount(val);
+                    const p = parseFloat(val);
+                    const tot = parseFloat(amount);
+                    if (!isNaN(p) && !isNaN(tot) && tot >= p) {
+                      setInterestAmount((tot - p).toString());
+                    }
+                  }}
+                  placeholder="เช่น 4,500"
+                  className="w-full px-3 py-2 bg-[#1e293b] border border-white/10 rounded-xl text-white text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-indigo-500/30"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-rose-300 mb-1">
+                  📈 ยอดดอกเบี้ย (บาท)
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={interestAmount}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setInterestAmount(val);
+                    const i = parseFloat(val);
+                    const tot = parseFloat(amount);
+                    if (!isNaN(i) && !isNaN(tot) && tot >= i) {
+                      setPrincipalAmount((tot - i).toString());
+                    }
+                  }}
+                  placeholder="เช่น 500"
+                  className="w-full px-3 py-2 bg-[#1e293b] border border-white/10 rounded-xl text-white text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-rose-500/30"
+                />
+              </div>
+            </div>
+
+            {/* Quick Helper / Auto-Sum Summary */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="text-[11px] text-slate-300 font-medium">
+                {(() => {
+                  const p = parseFloat(principalAmount) || 0;
+                  const i = parseFloat(interestAmount) || 0;
+                  if (p > 0 || i > 0) {
+                    const sum = p + i;
+                    return (
+                      <span className="flex items-center gap-1.5 flex-wrap">
+                        <span>สรุป: </span>
+                        <span className="text-emerald-400 font-bold">เงินต้น ฿{p.toLocaleString()}</span>
+                        <span>+</span>
+                        <span className="text-rose-400 font-bold">ดอกเบี้ย ฿{i.toLocaleString()}</span>
+                        <span>=</span>
+                        <span className="text-amber-300 font-extrabold">฿{sum.toLocaleString()}</span>
+                      </span>
+                    );
+                  }
+                  return <span className="text-slate-400 text-[10px]">ระบุยอดดอกเบี้ย ระบบจะคำนวณเงินต้นให้จากยอดรวมอัตโนมัติ</span>;
+                })()}
+              </div>
+
+              {(() => {
+                const p = parseFloat(principalAmount) || 0;
+                const i = parseFloat(interestAmount) || 0;
+                const sum = p + i;
+                const currentTot = parseFloat(amount) || 0;
+                if (sum > 0 && sum !== currentTot) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setAmount(sum.toString())}
+                      className="text-[10px] bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 px-2 py-1 rounded-lg font-bold transition-all cursor-pointer flex items-center gap-1"
+                    >
+                      ⚡ ใช้อยอดรวม ฿{sum.toLocaleString()} เป็นจำนวนเงินชำระ
+                    </button>
+                  );
+                }
+                return null;
+              })()}
+            </div>
           </div>
         )}
 

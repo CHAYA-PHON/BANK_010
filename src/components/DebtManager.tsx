@@ -96,6 +96,7 @@ export default function DebtManager({
   const [paymentCycle, setPaymentCycle] = useState<"monthly_day" | "month_end" | "every_30_days" | "weekly" | "none" | "custom">("monthly_day");
   const [paymentCycleDay, setPaymentCycleDay] = useState<string>("30");
   const [customPaymentCycleNote, setCustomPaymentCycleNote] = useState<string>("");
+  const [minimumMonthlyPayment, setMinimumMonthlyPayment] = useState<string>("");
 
   // Edit Debt Contract States
   const [editingDebt, setEditingDebt] = useState<Debt | null>(null);
@@ -119,6 +120,7 @@ export default function DebtManager({
   const [editPaymentCycle, setEditPaymentCycle] = useState<"monthly_day" | "month_end" | "every_30_days" | "weekly" | "none" | "custom">("monthly_day");
   const [editPaymentCycleDay, setEditPaymentCycleDay] = useState<string>("30");
   const [editCustomPaymentCycleNote, setEditCustomPaymentCycleNote] = useState<string>("");
+  const [editMinimumMonthlyPayment, setEditMinimumMonthlyPayment] = useState<string>("");
 
   const openEditModal = (debt: Debt) => {
     setEditingDebt(debt);
@@ -143,6 +145,7 @@ export default function DebtManager({
     setEditPaymentCycle(debt.paymentCycle || "monthly_day");
     setEditPaymentCycleDay((debt.paymentCycleDay ?? 30).toString());
     setEditCustomPaymentCycleNote(debt.customPaymentCycleNote || "");
+    setEditMinimumMonthlyPayment(debt.minimumMonthlyPayment ? debt.minimumMonthlyPayment.toString() : "");
   };
 
   const handleUpdateDebtSubmit = async (e: FormEvent) => {
@@ -201,6 +204,7 @@ export default function DebtManager({
       paymentCycle: editPaymentCycle,
       paymentCycleDay: parseInt(editPaymentCycleDay) || 30,
       customPaymentCycleNote: editCustomPaymentCycleNote.trim() || undefined,
+      minimumMonthlyPayment: parseFloat(editMinimumMonthlyPayment) || undefined,
     };
 
     await onUpdateDebt(updated);
@@ -275,6 +279,11 @@ export default function DebtManager({
       badges.push(<span key="cycle" className="px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/20 text-[9px] font-bold">📅 ทุกสัปดาห์</span>);
     } else if (debt.paymentCycle === "custom" && debt.customPaymentCycleNote) {
       badges.push(<span key="cycle" className="px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/20 text-[9px] font-bold">📅 {debt.customPaymentCycleNote}</span>);
+    }
+
+    // Minimum monthly payment
+    if (debt.minimumMonthlyPayment && debt.minimumMonthlyPayment > 0) {
+      badges.push(<span key="min_pay" className="px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-300 border border-rose-500/20 text-[9px] font-bold">💳 ขั้นต่ำ ฿{debt.minimumMonthlyPayment.toLocaleString()}/เดือน</span>);
     }
 
     return badges;
@@ -518,6 +527,7 @@ export default function DebtManager({
       paymentCycle,
       paymentCycleDay: parseInt(paymentCycleDay) || 30,
       customPaymentCycleNote: customPaymentCycleNote.trim() || undefined,
+      minimumMonthlyPayment: parseFloat(minimumMonthlyPayment) || undefined,
       createdAt: new Date().toISOString(),
     };
 
@@ -529,6 +539,7 @@ export default function DebtManager({
     setAmount("");
     setDescription("");
     setDueDate("");
+    setMinimumMonthlyPayment("");
     setInterestRate("0");
     setInterestType("none");
     setLoanTermType("short_term");
@@ -1132,6 +1143,19 @@ export default function DebtManager({
               )}
             </div>
 
+            {/* Minimum Monthly Payment */}
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">💳 ยอดชำระขั้นต่ำต่อเดือน (บาท)</label>
+              <input
+                type="number"
+                step="any"
+                value={minimumMonthlyPayment}
+                onChange={(e) => setMinimumMonthlyPayment(e.target.value)}
+                placeholder="เช่น 1,000 (ระบุ 0 หรือเว้นว่างหากไม่มี)"
+                className="w-full px-3 py-2 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs font-bold focus:outline-hidden"
+              />
+            </div>
+
             {/* Due Date */}
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1.5">📅 วันครบกำหนดชำระงวดถัดไป / วันหมดสัญญา</label>
@@ -1543,6 +1567,19 @@ export default function DebtManager({
               )}
             </div>
 
+            {/* Minimum Monthly Payment */}
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">💳 ยอดชำระขั้นต่ำต่อเดือน (บาท)</label>
+              <input
+                type="number"
+                step="any"
+                value={editMinimumMonthlyPayment}
+                onChange={(e) => setEditMinimumMonthlyPayment(e.target.value)}
+                placeholder="เช่น 1,000 (ระบุ 0 หรือเว้นว่างหากไม่มี)"
+                className="w-full px-3 py-2 bg-[#1f2937] border border-white/10 rounded-xl text-white text-xs font-bold focus:outline-hidden"
+              />
+            </div>
+
             {/* Status */}
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1.5">สถานะสัญญา *</label>
@@ -1654,8 +1691,30 @@ export default function DebtManager({
             </div>
 
             {/* Payment Amount */}
-            <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5">ยอดเงินรวมที่ชำระงวดนี้ (บาท) *</label>
+            <div className="space-y-1.5">
+              <div className="flex justify-between items-center">
+                <label className="block text-xs font-bold text-slate-300">ยอดเงินรวมที่ชำระงวดนี้ (บาท) *</label>
+                {(() => {
+                  const grp = activeDebtGroups.find(g => g.groupKey === payingGroupKey);
+                  const selectedD = grp?.debts.find(d => d.id === payingDebtId) || grp?.debts[0];
+                  if (selectedD && selectedD.minimumMonthlyPayment && selectedD.minimumMonthlyPayment > 0) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const minStr = selectedD.minimumMonthlyPayment!.toString();
+                          setPaymentAmount(minStr);
+                          recalculatePaymentBreakdown(selectedD, minStr);
+                        }}
+                        className="text-[10px] bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 px-2 py-0.5 rounded-lg font-bold transition-all cursor-pointer flex items-center gap-1"
+                      >
+                        ⚡ ชำระขั้นต่ำ ฿{selectedD.minimumMonthlyPayment.toLocaleString()}
+                      </button>
+                    );
+                  }
+                  return null;
+                })()}
+              </div>
               <input
                 type="number"
                 step="any"

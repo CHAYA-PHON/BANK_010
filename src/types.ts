@@ -14,6 +14,8 @@ export interface Transaction {
   walletId?: string; // For expense/income/transfer (source)
   toWalletId?: string; // For transfer (destination)
   debtId?: string; // Optional field to link with a debt
+  principalAmount?: number; // ยอดเงินต้นที่ชำระ
+  interestAmount?: number; // ยอดดอกเบี้ยที่ชำระ
   debtPaymentsBreakdown?: {
     debtId: string;
     amount: number;
@@ -76,6 +78,7 @@ export interface Debt {
   paymentCycle?: PaymentCycleType; // รอบกำหนดชำระ
   paymentCycleDay?: number; // เช่น ทุกวันที่ 30 ของทุกเดือน
   customPaymentCycleNote?: string; // ข้อความอธิบายรอบชำระเพิ่มเติม เช่น "ชำระทุกวันสิ้นเดือน", "ชำระทุก 30 วัน"
+  minimumMonthlyPayment?: number; // ยอดชำระขั้นต่ำต่อเดือน (บาท)
 }
 
 export interface DebtCategoryOption {
