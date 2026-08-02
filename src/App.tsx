@@ -957,6 +957,167 @@ export default function App() {
       ...data,
     };
 
+    // Step 1: Find and revert all old DebtPayments associated with editingTransaction
+    const oldPayments = debtPayments.filter((p) => {
+      if (p.transactionId && p.transactionId === editingTransaction.id) return true;
+      if (editingTransaction.debtPaymentId && p.id === editingTransaction.debtPaymentId) return true;
+      if (p.id === "pay-tx-" + editingTransaction.id || p.id.startsWith("pay-tx-" + editingTransaction.id)) return true;
+      if (editingTransaction.debtId && p.debtId === editingTransaction.debtId && Math.abs(p.amount - editingTransaction.amount) < 0.01 && p.date === editingTransaction.date) return true;
+      if (editingTransaction.debtPaymentsBreakdown && editingTransaction.debtPaymentsBreakdown.some(b => b.debtId === p.debtId && Math.abs(b.amount - p.amount) < 0.01)) return true;
+      return false;
+    });
+
+    let workingDebts = [...debts];
+    let workingPayments = [...debtPayments];
+
+    for (const oldP of oldPayments) {
+      const targetDebt = workingDebts.find((d) => d.id === oldP.debtId);
+      if (targetDebt) {
+        const principalPaid = oldP.principalAmount !== undefined ? oldP.principalAmount : oldP.amount;
+        const revertedRemaining = Math.min(targetDebt.amount, targetDebt.remainingAmount + principalPaid);
+        const updatedDebt: Debt = {
+          ...targetDebt,
+          remainingAmount: revertedRemaining,
+          status: revertedRemaining > 0 ? "active" : "paid",
+        };
+        workingDebts = workingDebts.map((d) => (d.id === targetDebt.id ? updatedDebt : d));
+        try {
+          await setDoc(doc(db, "users", userDocId, "debts", targetDebt.id), cleanObjectForFirestore(updatedDebt));
+        } catch (e) {}
+      }
+    }
+
+    // Fallback if no old DebtPayment objects were found in state but editingTransaction had debt links
+    if (oldPayments.length === 0) {
+      if (editingTransaction.debtPaymentsBreakdown && editingTransaction.debtPaymentsBreakdown.length > 0) {
+        for (const item of editingTransaction.debtPaymentsBreakdown) {
+          const targetDebt = workingDebts.find((d) => d.id === item.debtId);
+          if (targetDebt) {
+            const principalPaid = item.principalAmount !== undefined ? item.principalAmount : item.amount;
+            const revertedRemaining = Math.min(targetDebt.amount, targetDebt.remainingAmount + principalPaid);
+            const updatedDebt: Debt = {
+              ...targetDebt,
+              remainingAmount: revertedRemaining,
+              status: revertedRemaining > 0 ? "active" : "paid",
+            };
+            workingDebts = workingDebts.map((d) => (d.id === targetDebt.id ? updatedDebt : d));
+            try {
+              await setDoc(doc(db, "users", userDocId, "debts", targetDebt.id), cleanObjectForFirestore(updatedDebt));
+            } catch (e) {}
+          }
+        }
+      } else if (editingTransaction.debtId) {
+        const targetDebt = workingDebts.find((d) => d.id === editingTransaction.debtId);
+        if (targetDebt) {
+          const principalPaid = editingTransaction.principalAmount !== undefined ? editingTransaction.principalAmount : editingTransaction.amount;
+          const revertedRemaining = Math.min(targetDebt.amount, targetDebt.remainingAmount + principalPaid);
+          const updatedDebt: Debt = {
+            ...targetDebt,
+            remainingAmount: revertedRemaining,
+            status: revertedRemaining > 0 ? "active" : "paid",
+          };
+          workingDebts = workingDebts.map((d) => (d.id === targetDebt.id ? updatedDebt : d));
+          try {
+            await setDoc(doc(db, "users", userDocId, "debts", targetDebt.id), cleanObjectForFirestore(updatedDebt));
+          } catch (e) {}
+        }
+      }
+    }
+
+    // Delete old payment records from workingPayments & Firestore
+    if (oldPayments.length > 0) {
+      const oldIds = new Set(oldPayments.map((p) => p.id));
+      workingPayments = workingPayments.filter((p) => !oldIds.has(p.id));
+      for (const pId of oldIds) {
+        try {
+          await deleteDoc(doc(db, "users", userDocId, "debt_payments", pId));
+        } catch (e) {}
+      }
+    }
+
+    // Step 2: Apply NEW debt payments from updatedTx
+    if (updatedTx.debtPaymentsBreakdown && updatedTx.debtPaymentsBreakdown.length > 0) {
+      for (let i = 0; i < updatedTx.debtPaymentsBreakdown.length; i++) {
+        const item = updatedTx.debtPaymentsBreakdown[i];
+        const targetDebt = workingDebts.find((d) => d.id === item.debtId);
+        if (targetDebt) {
+          const paidTotal = item.amount;
+          const principalPaid = item.principalAmount !== undefined ? item.principalAmount : paidTotal;
+          const interestPaid = item.interestAmount !== undefined ? item.interestAmount : 0;
+
+          const newRemaining = Math.max(0, targetDebt.remainingAmount - principalPaid);
+          const isPaid = newRemaining <= 0;
+          const updatedDebt: Debt = {
+            ...targetDebt,
+            remainingAmount: newRemaining,
+            status: isPaid ? "paid" : "active",
+          };
+
+          workingDebts = workingDebts.map((d) => (d.id === targetDebt.id ? updatedDebt : d));
+
+          const newPayment: DebtPayment = {
+            id: "pay-tx-" + updatedTx.id + "-" + i + "-" + Date.now(),
+            transactionId: updatedTx.id,
+            debtId: item.debtId,
+            amount: paidTotal,
+            principalAmount: principalPaid,
+            interestAmount: interestPaid,
+            walletId: updatedTx.walletId || "",
+            date: updatedTx.date,
+            note: updatedTx.note || `ชำระหนี้ผ่านรายการแก้ไข: ${targetDebt.description || targetDebt.creditorDebtorName}`,
+            createdAt: new Date().toISOString(),
+          };
+
+          workingPayments = [newPayment, ...workingPayments];
+
+          try {
+            await setDoc(doc(db, "users", userDocId, "debts", targetDebt.id), cleanObjectForFirestore(updatedDebt));
+            await setDoc(doc(db, "users", userDocId, "debt_payments", newPayment.id), cleanObjectForFirestore(newPayment));
+          } catch (err) {}
+        }
+      }
+    } else if (updatedTx.debtId) {
+      const targetDebt = workingDebts.find((d) => d.id === updatedTx.debtId);
+      if (targetDebt) {
+        const paidTotal = updatedTx.amount;
+        const principalPaid = updatedTx.principalAmount !== undefined ? updatedTx.principalAmount : paidTotal;
+        const interestPaid = updatedTx.interestAmount !== undefined ? updatedTx.interestAmount : 0;
+
+        const newRemaining = Math.max(0, targetDebt.remainingAmount - principalPaid);
+        const isPaid = newRemaining <= 0;
+        const updatedDebt: Debt = {
+          ...targetDebt,
+          remainingAmount: newRemaining,
+          status: isPaid ? "paid" : "active",
+        };
+
+        workingDebts = workingDebts.map((d) => (d.id === targetDebt.id ? updatedDebt : d));
+
+        const newPayment: DebtPayment = {
+          id: "pay-tx-" + updatedTx.id + "-" + Date.now(),
+          transactionId: updatedTx.id,
+          debtId: updatedTx.debtId,
+          amount: paidTotal,
+          principalAmount: principalPaid,
+          interestAmount: interestPaid,
+          walletId: updatedTx.walletId || "",
+          date: updatedTx.date,
+          note: updatedTx.note || `ชำระหนี้ผ่านรายการแก้ไข: ${targetDebt.creditorDebtorName}`,
+          createdAt: new Date().toISOString(),
+        };
+
+        workingPayments = [newPayment, ...workingPayments];
+
+        try {
+          await setDoc(doc(db, "users", userDocId, "debts", targetDebt.id), cleanObjectForFirestore(updatedDebt));
+          await setDoc(doc(db, "users", userDocId, "debt_payments", newPayment.id), cleanObjectForFirestore(newPayment));
+        } catch (err) {}
+      }
+    }
+
+    saveDebts(workingDebts);
+    saveDebtPayments(workingPayments);
+
     const updated = transactions.map((tx) => {
       if (tx.id === editingTransaction.id) {
         return updatedTx;
@@ -972,113 +1133,6 @@ export default function App() {
       console.error("Error updating transaction in Firestore:", err);
     }
 
-    // Debt adjustment on transaction update
-    if (updatedTx.debtId || editingTransaction.debtId) {
-      const oldDebtId = editingTransaction.debtId;
-      const newDebtId = updatedTx.debtId;
-      const oldAmount = editingTransaction.amount;
-      const newAmount = updatedTx.amount;
-
-      // Case 1: Unlinked debt or changed debt entirely
-      if (oldDebtId !== newDebtId) {
-        // Revert old debt if there was one
-        if (oldDebtId) {
-          const oldDebt = debts.find(d => d.id === oldDebtId);
-          if (oldDebt) {
-            const revertedRemaining = oldDebt.remainingAmount + oldAmount;
-            const updatedOldDebt: Debt = {
-              ...oldDebt,
-              remainingAmount: revertedRemaining,
-              status: revertedRemaining > 0 ? "active" : "paid",
-            };
-            const updatedDebtsList = debts.map(d => d.id === oldDebtId ? updatedOldDebt : d);
-            saveDebts(updatedDebtsList);
-            try {
-              await setDoc(doc(db, "users", userDocId, "debts", oldDebtId), cleanObjectForFirestore(updatedOldDebt));
-            } catch (err) {
-              console.error(err);
-            }
-            // Delete old payment if any
-            const paymentToDelete = debtPayments.find(p => p.debtId === oldDebtId && p.amount === oldAmount);
-            if (paymentToDelete) {
-              const updatedPaymentsList = debtPayments.filter(p => p.id !== paymentToDelete.id);
-              saveDebtPayments(updatedPaymentsList);
-              try {
-                await deleteDoc(doc(db, "users", userDocId, "debt_payments", paymentToDelete.id));
-              } catch (e) {}
-            }
-          }
-        }
-
-        // Apply new debt if there is one
-        if (newDebtId) {
-          const newDebt = debts.find(d => d.id === newDebtId);
-          if (newDebt) {
-            const newRemaining = Math.max(0, newDebt.remainingAmount - newAmount);
-            const updatedNewDebt: Debt = {
-              ...newDebt,
-              remainingAmount: newRemaining,
-              status: newRemaining <= 0 ? "paid" : "active",
-            };
-            const updatedDebtsList = debts.map(d => d.id === newDebtId ? updatedNewDebt : d);
-            saveDebts(updatedDebtsList);
-            try {
-              await setDoc(doc(db, "users", userDocId, "debts", newDebtId), cleanObjectForFirestore(updatedNewDebt));
-            } catch (err) {}
-
-            // Create new payment record
-            const payment: DebtPayment = {
-              id: "pay-tx-" + Date.now(),
-              debtId: newDebtId,
-              amount: newAmount,
-              walletId: updatedTx.walletId || "",
-              date: updatedTx.date,
-              note: updatedTx.note || `ชำระหนี้ผ่านรายการแก้ไข: ${newDebt.creditorDebtorName}`,
-              createdAt: new Date().toISOString(),
-            };
-            const updatedPaymentsList = [payment, ...debtPayments];
-            saveDebtPayments(updatedPaymentsList);
-            try {
-              await setDoc(doc(db, "users", userDocId, "debt_payments", payment.id), cleanObjectForFirestore(payment));
-            } catch (e) {}
-          }
-        }
-      } else if (newDebtId && oldAmount !== newAmount) {
-        // Case 2: Same debt, but amount changed
-        const targetDebt = debts.find(d => d.id === newDebtId);
-        if (targetDebt) {
-          const difference = newAmount - oldAmount;
-          const newRemaining = Math.max(0, targetDebt.remainingAmount - difference);
-          const updatedDebt: Debt = {
-            ...targetDebt,
-            remainingAmount: newRemaining,
-            status: newRemaining <= 0 ? "paid" : "active",
-          };
-          const updatedDebtsList = debts.map(d => d.id === newDebtId ? updatedDebt : d);
-          saveDebts(updatedDebtsList);
-          try {
-            await setDoc(doc(db, "users", userDocId, "debts", newDebtId), cleanObjectForFirestore(updatedDebt));
-          } catch (err) {}
-
-          // Update corresponding payment if exists
-          const paymentToUpdate = debtPayments.find(p => p.debtId === newDebtId && p.amount === oldAmount);
-          if (paymentToUpdate) {
-            const updatedPayment: DebtPayment = {
-              ...paymentToUpdate,
-              amount: newAmount,
-              walletId: updatedTx.walletId || "",
-              date: updatedTx.date,
-            };
-            const updatedPaymentsList = debtPayments.map(p => p.id === paymentToUpdate.id ? updatedPayment : p);
-            saveDebtPayments(updatedPaymentsList);
-            try {
-              await setDoc(doc(db, "users", userDocId, "debt_payments", paymentToUpdate.id), cleanObjectForFirestore(updatedPayment));
-            } catch (e) {}
-          }
-        }
-      }
-    }
-
     setEditingTransaction(null);
   };
 
@@ -1087,34 +1141,93 @@ export default function App() {
     if (!currentUser) return;
     const userDocId = currentUser.toLowerCase().trim();
 
-    // Revert debt if transaction was linked to a debt
     const txToDelete = transactions.find((tx) => tx.id === id);
-    if (txToDelete && txToDelete.debtId) {
-      const targetDebt = debts.find((d) => d.id === txToDelete.debtId);
-      if (targetDebt) {
-        const revertedRemaining = targetDebt.remainingAmount + txToDelete.amount;
-        const updatedDebt: Debt = {
-          ...targetDebt,
-          remainingAmount: revertedRemaining,
-          status: revertedRemaining > 0 ? "active" : "paid",
-        };
-        const updatedDebts = debts.map((d) => (d.id === targetDebt.id ? updatedDebt : d));
-        saveDebts(updatedDebts);
-        try {
-          await setDoc(doc(db, "users", userDocId, "debts", targetDebt.id), cleanObjectForFirestore(updatedDebt));
-        } catch (err) {
-          console.error("Error reverting debt on transaction deletion:", err);
-        }
+    if (txToDelete) {
+      // 1. Find all DebtPayment records linked to txToDelete
+      const relatedPayments = debtPayments.filter((p) => {
+        if (p.transactionId && p.transactionId === id) return true;
+        if (txToDelete.debtPaymentId && p.id === txToDelete.debtPaymentId) return true;
+        if (p.id === "pay-tx-" + id || p.id.startsWith("pay-tx-" + id)) return true;
+        if (txToDelete.debtId && p.debtId === txToDelete.debtId && Math.abs(p.amount - txToDelete.amount) < 0.01 && p.date === txToDelete.date) return true;
+        if (txToDelete.debtPaymentsBreakdown && txToDelete.debtPaymentsBreakdown.some(b => b.debtId === p.debtId && Math.abs(b.amount - p.amount) < 0.01)) return true;
+        return false;
+      });
 
-        // Delete the corresponding payment
-        const paymentToDelete = debtPayments.find(p => p.debtId === txToDelete.debtId && p.amount === txToDelete.amount);
-        if (paymentToDelete) {
-          const updatedPayments = debtPayments.filter(p => p.id !== paymentToDelete.id);
-          saveDebtPayments(updatedPayments);
+      let currentDebts = [...debts];
+
+      // Revert the principal paid on each linked debt
+      for (const payment of relatedPayments) {
+        const targetDebt = currentDebts.find((d) => d.id === payment.debtId);
+        if (targetDebt) {
+          const principalPaid = payment.principalAmount !== undefined ? payment.principalAmount : payment.amount;
+          const revertedRemaining = Math.min(targetDebt.amount, targetDebt.remainingAmount + principalPaid);
+          const updatedStatus = revertedRemaining > 0 ? "active" : "paid";
+          const updatedDebt: Debt = {
+            ...targetDebt,
+            remainingAmount: revertedRemaining,
+            status: updatedStatus,
+          };
+          currentDebts = currentDebts.map((d) => (d.id === targetDebt.id ? updatedDebt : d));
           try {
-            await deleteDoc(doc(db, "users", userDocId, "debt_payments", paymentToDelete.id));
-          } catch (e) {}
+            await setDoc(doc(db, "users", userDocId, "debts", targetDebt.id), cleanObjectForFirestore(updatedDebt));
+          } catch (err) {
+            console.error("Error reverting debt on transaction deletion:", err);
+          }
         }
+      }
+
+      // Fallback if no DebtPayment objects were found in state but txToDelete had debtId or breakdown
+      if (relatedPayments.length === 0) {
+        if (txToDelete.debtPaymentsBreakdown && txToDelete.debtPaymentsBreakdown.length > 0) {
+          for (const item of txToDelete.debtPaymentsBreakdown) {
+            const targetDebt = currentDebts.find((d) => d.id === item.debtId);
+            if (targetDebt) {
+              const principalPaid = item.principalAmount !== undefined ? item.principalAmount : item.amount;
+              const revertedRemaining = Math.min(targetDebt.amount, targetDebt.remainingAmount + principalPaid);
+              const updatedDebt: Debt = {
+                ...targetDebt,
+                remainingAmount: revertedRemaining,
+                status: revertedRemaining > 0 ? "active" : "paid",
+              };
+              currentDebts = currentDebts.map((d) => (d.id === targetDebt.id ? updatedDebt : d));
+              try {
+                await setDoc(doc(db, "users", userDocId, "debts", targetDebt.id), cleanObjectForFirestore(updatedDebt));
+              } catch (err) {}
+            }
+          }
+        } else if (txToDelete.debtId) {
+          const targetDebt = currentDebts.find((d) => d.id === txToDelete.debtId);
+          if (targetDebt) {
+            const principalPaid = txToDelete.principalAmount !== undefined ? txToDelete.principalAmount : txToDelete.amount;
+            const revertedRemaining = Math.min(targetDebt.amount, targetDebt.remainingAmount + principalPaid);
+            const updatedDebt: Debt = {
+              ...targetDebt,
+              remainingAmount: revertedRemaining,
+              status: revertedRemaining > 0 ? "active" : "paid",
+            };
+            currentDebts = currentDebts.map((d) => (d.id === targetDebt.id ? updatedDebt : d));
+            try {
+              await setDoc(doc(db, "users", userDocId, "debts", targetDebt.id), cleanObjectForFirestore(updatedDebt));
+            } catch (err) {}
+          }
+        }
+      }
+
+      // Delete the corresponding DebtPayment records
+      if (relatedPayments.length > 0) {
+        const paymentIdsToDelete = new Set(relatedPayments.map((p) => p.id));
+        const updatedPayments = debtPayments.filter((p) => !paymentIdsToDelete.has(p.id));
+        saveDebtPayments(updatedPayments);
+        saveDebts(currentDebts);
+        try {
+          for (const pId of paymentIdsToDelete) {
+            await deleteDoc(doc(db, "users", userDocId, "debt_payments", pId));
+          }
+        } catch (e) {
+          console.error("Error deleting linked debt payments:", e);
+        }
+      } else {
+        saveDebts(currentDebts);
       }
     }
 
@@ -1318,8 +1431,23 @@ export default function App() {
         note: noteDetails,
         walletId: payment.walletId,
         debtId: payment.debtId,
+        debtPaymentId: payment.id,
         createdAt: new Date().toISOString(),
       };
+
+      // Also update payment record in state and Firestore with transactionId
+      const paymentWithTxId: DebtPayment = {
+        ...payment,
+        transactionId: newTx.id,
+      };
+      const finalPaymentsList = debtPayments.map(p => p.id === payment.id ? paymentWithTxId : p);
+      if (!finalPaymentsList.some(p => p.id === payment.id)) {
+        finalPaymentsList.unshift(paymentWithTxId);
+      }
+      saveDebtPayments(finalPaymentsList);
+      try {
+        await setDoc(doc(db, "users", userDocId, "debt_payments", payment.id), cleanObjectForFirestore(paymentWithTxId));
+      } catch (e) {}
 
       const updatedTxList = [newTx, ...transactions];
       saveTransactions(updatedTxList);
@@ -1327,6 +1455,61 @@ export default function App() {
         await setDoc(doc(db, "users", userDocId, "transactions", newTx.id), cleanObjectForFirestore(newTx));
       } catch (err) {
         console.error("Error saving debt payment transaction to Firestore:", err);
+      }
+    }
+  };
+
+  const handleDeleteDebtPayment = async (paymentId: string) => {
+    if (!currentUser) return;
+    const userDocId = currentUser.toLowerCase().trim();
+
+    const paymentToDelete = debtPayments.find((p) => p.id === paymentId);
+    if (!paymentToDelete) return;
+
+    // 1. Revert debt remainingAmount & status
+    const targetDebt = debts.find((d) => d.id === paymentToDelete.debtId);
+    if (targetDebt) {
+      const principalPaid = paymentToDelete.principalAmount !== undefined ? paymentToDelete.principalAmount : paymentToDelete.amount;
+      const revertedRemaining = Math.min(targetDebt.amount, targetDebt.remainingAmount + principalPaid);
+      const updatedStatus = revertedRemaining > 0 ? "active" : "paid";
+      const updatedDebt: Debt = {
+        ...targetDebt,
+        remainingAmount: revertedRemaining,
+        status: updatedStatus,
+      };
+      const updatedDebts = debts.map((d) => (d.id === targetDebt.id ? updatedDebt : d));
+      saveDebts(updatedDebts);
+      try {
+        await setDoc(doc(db, "users", userDocId, "debts", targetDebt.id), cleanObjectForFirestore(updatedDebt));
+      } catch (err) {
+        console.error("Error reverting debt on payment deletion:", err);
+      }
+    }
+
+    // 2. Remove payment from debtPayments
+    const updatedPayments = debtPayments.filter((p) => p.id !== paymentId);
+    saveDebtPayments(updatedPayments);
+    try {
+      await deleteDoc(doc(db, "users", userDocId, "debt_payments", paymentId));
+    } catch (err) {
+      console.error("Error deleting debt payment from Firestore:", err);
+    }
+
+    // 3. Remove corresponding transaction if linked
+    const linkedTx = transactions.find((tx) => 
+      tx.debtPaymentId === paymentId || 
+      (paymentToDelete.transactionId && tx.id === paymentToDelete.transactionId) ||
+      (paymentId.startsWith("pay-tx-") && tx.id === paymentId.replace(/^pay-tx-/, "").split("-")[0]) ||
+      (tx.debtId === paymentToDelete.debtId && Math.abs(tx.amount - paymentToDelete.amount) < 0.01 && tx.date === paymentToDelete.date)
+    );
+
+    if (linkedTx) {
+      const updatedTxList = transactions.filter((tx) => tx.id !== linkedTx.id);
+      saveTransactions(updatedTxList);
+      try {
+        await deleteDoc(doc(db, "users", userDocId, "transactions", linkedTx.id));
+      } catch (err) {
+        console.error("Error deleting linked transaction from Firestore:", err);
       }
     }
   };
@@ -1894,6 +2077,7 @@ export default function App() {
                 onAddDebt={handleAddDebt}
                 onAddDebtPayment={handleAddDebtPayment}
                 onDeleteDebt={handleDeleteDebt}
+                onDeleteDebtPayment={handleDeleteDebtPayment}
                 onUpdateDebt={handleUpdateDebt}
                 currentUser={currentUser}
               />

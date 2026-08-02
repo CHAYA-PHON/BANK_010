@@ -15,6 +15,7 @@ interface DebtManagerProps {
   onAddDebt: (debt: Debt, initialWalletId?: string) => Promise<void> | void;
   onAddDebtPayment: (payment: DebtPayment, paidAmount: number) => Promise<void> | void;
   onDeleteDebt: (debtId: string) => Promise<void> | void;
+  onDeleteDebtPayment?: (paymentId: string) => Promise<void> | void;
   onUpdateDebt?: (debt: Debt) => Promise<void> | void;
   currentUser?: string;
 }
@@ -41,6 +42,7 @@ export default function DebtManager({
   onAddDebt,
   onAddDebtPayment,
   onDeleteDebt,
+  onDeleteDebtPayment,
   onUpdateDebt,
   currentUser,
 }: DebtManagerProps) {
@@ -665,6 +667,68 @@ export default function DebtManager({
     setPaymentPrincipalAmount("");
     setPaymentInterestAmount("");
     setPaymentNote("");
+  };
+
+  const formatRemainingYMD = (dueDateStr?: string) => {
+    if (!dueDateStr) return null;
+    const due = new Date(dueDateStr);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    due.setHours(0, 0, 0, 0);
+
+    if (isNaN(due.getTime())) return null;
+
+    const diffMs = due.getTime() - today.getTime();
+    const totalDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+
+    if (totalDays < 0) {
+      const pastDays = Math.abs(totalDays);
+      if (pastDays >= 30) {
+        let y = today.getFullYear() - due.getFullYear();
+        let m = today.getMonth() - due.getMonth();
+        let d = today.getDate() - due.getDate();
+        if (d < 0) {
+          m -= 1;
+          const prevMonthDays = new Date(today.getFullYear(), today.getMonth(), 0).getDate();
+          d += prevMonthDays;
+        }
+        if (m < 0) {
+          y -= 1;
+          m += 12;
+        }
+        const parts = [];
+        if (y > 0) parts.push(`${y} ปี`);
+        if (m > 0) parts.push(`${m} เดือน`);
+        if (d > 0 || parts.length === 0) parts.push(`${d} วัน`);
+        return { text: `เกินกำหนด (${parts.join(" ")})`, totalDays, isOverdue: true };
+      }
+      return { text: `เกินกำหนด (${pastDays} วัน)`, totalDays, isOverdue: true };
+    }
+
+    if (totalDays === 0) {
+      return { text: "ครบกำหนดวันนี้", totalDays: 0, isOverdue: false };
+    }
+
+    let y = due.getFullYear() - today.getFullYear();
+    let m = due.getMonth() - today.getMonth();
+    let d = due.getDate() - today.getDate();
+
+    if (d < 0) {
+      m -= 1;
+      const prevMonthDays = new Date(due.getFullYear(), due.getMonth(), 0).getDate();
+      d += prevMonthDays;
+    }
+    if (m < 0) {
+      y -= 1;
+      m += 12;
+    }
+
+    const parts = [];
+    if (y > 0) parts.push(`${y} ปี`);
+    if (m > 0) parts.push(`${m} เดือน`);
+    if (d > 0 || parts.length === 0) parts.push(`${d} วัน`);
+
+    return { text: parts.join(" "), totalDays, isOverdue: false };
   };
 
   const getDaysRemaining = (dueDateStr?: string) => {
@@ -2029,21 +2093,22 @@ export default function DebtManager({
                                     <span>{debt.category || "หนี้สิน"}</span>
                                   </span>
                                   {renderDebtBadges(debt)}
-                                  {debt.dueDate && (
-                                    <span className={`px-2 py-0.5 rounded-md text-[9px] font-semibold flex items-center gap-1 ${
-                                      daysRemaining !== null && daysRemaining <= 0 
-                                        ? 'bg-rose-500/20 text-rose-300' 
-                                        : daysRemaining !== null && daysRemaining <= 7
-                                        ? 'bg-amber-500/20 text-amber-300'
-                                        : 'bg-white/5 text-slate-400'
-                                    }`}>
-                                      <Clock className="w-2.5 h-2.5" />
-                                      {daysRemaining !== null 
-                                        ? (daysRemaining <= 0 ? "เกินกำหนด" : `${daysRemaining} วัน`)
-                                        : debt.dueDate
-                                      }
-                                    </span>
-                                  )}
+                                  {debt.dueDate && (() => {
+                                    const dueInfo = formatRemainingYMD(debt.dueDate);
+                                    if (!dueInfo) return null;
+                                    return (
+                                      <span className={`px-2 py-0.5 rounded-md text-[9px] font-semibold flex items-center gap-1 ${
+                                        dueInfo.isOverdue 
+                                          ? 'bg-rose-500/20 text-rose-300' 
+                                          : dueInfo.totalDays <= 7
+                                          ? 'bg-amber-500/20 text-amber-300'
+                                          : 'bg-white/5 text-slate-400'
+                                      }`}>
+                                        <Clock className="w-2.5 h-2.5" />
+                                        {dueInfo.isOverdue || dueInfo.totalDays === 0 ? dueInfo.text : `เหลือ ${dueInfo.text}`}
+                                      </span>
+                                    );
+                                  })()}
                                 </div>
                                 <h4 className="text-xs font-extrabold text-white">{debt.description || debt.creditorDebtorName}</h4>
                               </div>
@@ -2112,7 +2177,7 @@ export default function DebtManager({
                                     {relatedPayments.map((p) => {
                                       const wName = wallets.find(w => w.id === p.walletId)?.name || "กระเป๋าตัง";
                                       return (
-                                        <li key={p.id} className="flex justify-between bg-black/30 p-1.5 rounded-md border border-white/5 items-center">
+                                        <li key={p.id} className="flex justify-between bg-black/30 p-1.5 rounded-md border border-white/5 items-center gap-2">
                                           <div>
                                             <div className="flex items-center gap-1.5 flex-wrap">
                                               <span className="font-bold text-white block">฿{p.amount.toLocaleString()}</span>
@@ -2125,7 +2190,23 @@ export default function DebtManager({
                                             <span className="text-[8px] text-slate-400">{p.date} • {wName}</span>
                                             {p.note && <span className="text-[9px] text-slate-400 block italic">({p.note})</span>}
                                           </div>
-                                          <span className="text-emerald-400 font-bold">สำเร็จ</span>
+                                          <div className="flex items-center gap-1 shrink-0">
+                                            <span className="text-emerald-400 font-bold">สำเร็จ</span>
+                                            {onDeleteDebtPayment && (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  if (confirm(`คุณต้องการลบรายการชำระคืนนี้ (฿${p.amount.toLocaleString()}) ใช่หรือไม่?\n\nระบบจะคืนค่ายอดหนี้คงค้าง และลบรายการบันทึกประจำวันให้อัตโนมัติ`)) {
+                                                    onDeleteDebtPayment(p.id);
+                                                  }
+                                                }}
+                                                className="p-1 hover:bg-rose-500/20 text-slate-500 hover:text-rose-400 rounded transition-colors cursor-pointer"
+                                                title="ลบประวัติชำระคืนนี้"
+                                              >
+                                                <Trash2 className="w-3 h-3" />
+                                              </button>
+                                            )}
+                                          </div>
                                         </li>
                                       );
                                     })}
@@ -2173,6 +2254,22 @@ export default function DebtManager({
                         <span>{debt.category || "หนี้สิน"}</span>
                       </span>
                       {renderDebtBadges(debt)}
+                      {debt.dueDate && (() => {
+                        const dueInfo = formatRemainingYMD(debt.dueDate);
+                        if (!dueInfo) return null;
+                        return (
+                          <span className={`px-2 py-0.5 rounded-md text-[9px] font-semibold flex items-center gap-1 ${
+                            dueInfo.isOverdue 
+                              ? 'bg-rose-500/20 text-rose-300' 
+                              : dueInfo.totalDays <= 7
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-white/5 text-slate-400'
+                          }`}>
+                            <Clock className="w-2.5 h-2.5" />
+                            {dueInfo.isOverdue || dueInfo.totalDays === 0 ? dueInfo.text : `เหลือ ${dueInfo.text}`}
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     <h4 className="text-sm font-extrabold text-white">{debt.creditorDebtorName}</h4>
@@ -2265,7 +2362,7 @@ export default function DebtManager({
                         {relatedPayments.map((p) => {
                           const wName = wallets.find(w => w.id === p.walletId)?.name || "กระเป๋าตัง";
                           return (
-                            <li key={p.id} className="flex justify-between bg-black/20 p-2 rounded-lg border border-white/5 items-center">
+                            <li key={p.id} className="flex justify-between bg-black/20 p-2 rounded-lg border border-white/5 items-center gap-2">
                               <div className="space-y-0.5">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <span className="font-bold text-white block">฿{p.amount.toLocaleString()}</span>
@@ -2280,7 +2377,23 @@ export default function DebtManager({
                                 </span>
                                 {p.note && <span className="text-[10px] text-slate-400 block italic">({p.note})</span>}
                               </div>
-                              <span className="text-[10px] text-emerald-400 font-bold">สำเร็จ</span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className="text-[10px] text-emerald-400 font-bold">สำเร็จ</span>
+                                {onDeleteDebtPayment && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (confirm(`คุณต้องการลบรายการชำระคืนนี้ (฿${p.amount.toLocaleString()}) ใช่หรือไม่?\n\nระบบจะคืนค่ายอดหนี้คงค้าง และลบรายการบันทึกประจำวันให้อัตโนมัติ`)) {
+                                        onDeleteDebtPayment(p.id);
+                                      }
+                                    }}
+                                    className="p-1 hover:bg-rose-500/20 text-slate-500 hover:text-rose-400 rounded transition-colors cursor-pointer"
+                                    title="ลบประวัติชำระคืนนี้"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
                             </li>
                           );
                         })}

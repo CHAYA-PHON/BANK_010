@@ -14,6 +14,7 @@ export interface Transaction {
   walletId?: string; // For expense/income/transfer (source)
   toWalletId?: string; // For transfer (destination)
   debtId?: string; // Optional field to link with a debt
+  debtPaymentId?: string; // Optional field to link directly with a DebtPayment record
   principalAmount?: number; // ยอดเงินต้นที่ชำระ
   interestAmount?: number; // ยอดดอกเบี้ยที่ชำระ
   debtPaymentsBreakdown?: {
@@ -103,6 +104,7 @@ export const DEBT_CATEGORIES: DebtCategoryOption[] = [
 export interface DebtPayment {
   id: string;
   debtId: string;
+  transactionId?: string; // Optional field linking to Transaction record
   amount: number; // ยอดรวมชำระ
   principalAmount?: number; // ชำระส่วนเงินต้น
   interestAmount?: number; // ชำระส่วนดอกเบี้ย
