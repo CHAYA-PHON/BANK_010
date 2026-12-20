@@ -339,7 +339,14 @@ export default function AIApiTester() {
     setIsSending(true);
     const start = performance.now();
     try {
-      const res = await fetch(getApiUrl(pathCheck.value), {
+      const host = typeof window !== "undefined" ? window.location.hostname : "";
+      const isHostedWithBackend =
+        host === "localhost" ||
+        host === "127.0.0.1" ||
+        host.endsWith(".run.app") ||
+        host.endsWith(".vercel.app");
+      const targetUrl = isHostedWithBackend ? pathCheck.value : getApiUrl(pathCheck.value);
+      const res = await fetch(targetUrl, {
         method,
         headers,
         body: parsedBody,

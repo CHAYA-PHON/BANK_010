@@ -340,7 +340,16 @@ export default function AITokenManager({ currentUser }: AITokenManagerProps) {
           setIsSaving(false);
           return;
         }
-        const res = await fetch(getApiUrl("/api/ai-tokens/create"), {
+        const endpoint = "/api/ai-tokens/create";
+        const host = typeof window !== "undefined" ? window.location.hostname : "";
+        const isHostedWithBackend =
+          host === "localhost" ||
+          host === "127.0.0.1" ||
+          host.endsWith(".run.app") ||
+          host.endsWith(".vercel.app");
+        const targetUrl = isHostedWithBackend ? endpoint : getApiUrl(endpoint);
+
+        const res = await fetch(targetUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -352,9 +361,26 @@ export default function AITokenManager({ currentUser }: AITokenManagerProps) {
             pin: createPin.trim(),
           }),
         });
-        const json = await res.json().catch(() => null);
+        const contentType = res.headers.get("content-type") || "";
+        const rawText = await res.text().catch(() => "");
+        let json: any = null;
+        if (rawText) {
+          try {
+            json = JSON.parse(rawText);
+          } catch {
+            json = null;
+          }
+        }
         if (!res.ok || !json?.success || !json?.data?.rawToken) {
-          showTempStatus("error", json?.error || "สร้าง Token ไม่สำเร็จ (ตรวจสอบรหัส PIN)");
+          let errMsg = json?.error;
+          if (!errMsg) {
+            if (contentType.includes("text/html") || rawText.trim().startsWith("<!")) {
+              errMsg = `สร้าง Token ไม่สำเร็จ: เซิร์ฟเวอร์ส่งหน้า HTML แทน JSON (HTTP ${res.status} ที่ ${endpoint}) — กรุณาตรวจสอบว่า deploy/publish เวอร์ชันล่าสุดแล้ว`;
+            } else {
+              errMsg = `สร้าง Token ไม่สำเร็จ: HTTP ${res.status} (${endpoint})`;
+            }
+          }
+          showTempStatus("error", errMsg);
           return;
         }
 
@@ -467,7 +493,16 @@ export default function AITokenManager({ currentUser }: AITokenManagerProps) {
     setIsRevealing(true);
     setRevealError("");
     try {
-      const res = await fetch(getApiUrl("/api/ai-tokens/reveal"), {
+      const endpoint = "/api/ai-tokens/reveal";
+      const host = typeof window !== "undefined" ? window.location.hostname : "";
+      const isHostedWithBackend =
+        host === "localhost" ||
+        host === "127.0.0.1" ||
+        host.endsWith(".run.app") ||
+        host.endsWith(".vercel.app");
+      const targetUrl = isHostedWithBackend ? endpoint : getApiUrl(endpoint);
+
+      const res = await fetch(targetUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -476,9 +511,26 @@ export default function AITokenManager({ currentUser }: AITokenManagerProps) {
           pin: revealPin.trim(),
         }),
       });
-      const json = await res.json().catch(() => null);
+      const contentType = res.headers.get("content-type") || "";
+      const rawText = await res.text().catch(() => "");
+      let json: any = null;
+      if (rawText) {
+        try {
+          json = JSON.parse(rawText);
+        } catch {
+          json = null;
+        }
+      }
       if (!res.ok || !json?.success || !json?.data?.rawToken) {
-        setRevealError(json?.error || "รหัส PIN ไม่ถูกต้อง หรือไม่สามารถเปิดดู Token ได้");
+        let errMsg = json?.error;
+        if (!errMsg) {
+          if (contentType.includes("text/html") || rawText.trim().startsWith("<!")) {
+            errMsg = `ไม่สามารถเปิดดู Token ได้: เซิร์ฟเวอร์ส่งหน้า HTML แทน JSON (HTTP ${res.status} ที่ ${endpoint})`;
+          } else {
+            errMsg = `ไม่สามารถเปิดดู Token ได้: HTTP ${res.status} (${endpoint})`;
+          }
+        }
+        setRevealError(errMsg);
         return;
       }
       setRevealResult(json.data.rawToken);

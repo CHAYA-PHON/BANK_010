@@ -215,16 +215,42 @@ export default function LoginScreen({ onLoginSuccess, theme = "dark" }: LoginScr
       setErrorMessage("");
       setSuccessMessage("");
 
-      const res = await fetch(getApiUrl("/api/auth/token-login"), {
+      const endpoint = "/api/auth/token-login";
+      const host = typeof window !== "undefined" ? window.location.hostname : "";
+      const isHostedWithBackend =
+        host === "localhost" ||
+        host === "127.0.0.1" ||
+        host.endsWith(".run.app") ||
+        host.endsWith(".vercel.app");
+      const targetUrl = isHostedWithBackend ? endpoint : getApiUrl(endpoint);
+
+      const res = await fetch(targetUrl, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${trimmedToken}`,
         },
       });
-      const json = await res.json().catch(() => null);
+      const contentType = res.headers.get("content-type") || "";
+      const rawText = await res.text().catch(() => "");
+      let json: any = null;
+      if (rawText) {
+        try {
+          json = JSON.parse(rawText);
+        } catch {
+          json = null;
+        }
+      }
 
       if (!res.ok || !json?.success || !json?.data?.username) {
-        setErrorMessage(json?.error || "Token ไม่ถูกต้อง หมดอายุ หรือถูกเพิกถอนแล้ว");
+        let errMsg = json?.error;
+        if (!errMsg) {
+          if (contentType.includes("text/html") || rawText.trim().startsWith("<!")) {
+            errMsg = `ไม่สามารถตรวจสอบ Token ได้: เซิร์ฟเวอร์ส่งหน้า HTML แทน JSON (HTTP ${res.status} ที่ ${endpoint}) — กรุณาตรวจสอบว่า deploy/publish เวอร์ชันล่าสุดแล้ว`;
+          } else {
+            errMsg = `ไม่สามารถตรวจสอบ Token ได้: HTTP ${res.status} (${endpoint})`;
+          }
+        }
+        setErrorMessage(errMsg);
         return;
       }
 
