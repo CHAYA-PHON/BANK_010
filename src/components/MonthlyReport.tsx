@@ -1281,6 +1281,11 @@ export default function MonthlyReport({
                               <td className="py-2.5 px-4 text-slate-800 font-semibold">
                                 {tx.merchantName || "-"}
                                 {tx.note && <span className="block text-[10px] text-slate-500 font-normal mt-0.5">📝 {tx.note}</span>}
+                                {tx.createdByAI && tx.sourceAiName && (
+                                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-cyan-50 text-cyan-700 border border-cyan-200">
+                                    🤖 โดย {tx.sourceAiName}
+                                  </span>
+                                )}
                               </td>
                               <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
                                 {foundWallet ? (
@@ -1344,6 +1349,11 @@ export default function MonthlyReport({
                               <td className="py-2.5 px-4 text-slate-800 font-semibold">
                                 {tx.merchantName || "-"}
                                 {tx.note && <span className="block text-[10px] text-slate-500 font-normal mt-0.5">📝 {tx.note}</span>}
+                                {tx.createdByAI && tx.sourceAiName && (
+                                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-cyan-50 text-cyan-700 border border-cyan-200">
+                                    🤖 โดย {tx.sourceAiName}
+                                  </span>
+                                )}
                               </td>
                               <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
                                 {foundWallet ? (
@@ -1403,6 +1413,11 @@ export default function MonthlyReport({
                               <td className="py-2.5 px-4 text-slate-800 font-semibold">
                                 {tx.merchantName || "-"}
                                 {tx.note && <span className="block text-[10px] text-slate-500 font-normal mt-0.5">📝 {tx.note}</span>}
+                                {tx.createdByAI && tx.sourceAiName && (
+                                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-cyan-50 text-cyan-700 border border-cyan-200">
+                                    🤖 โดย {tx.sourceAiName}
+                                  </span>
+                                )}
                               </td>
                               <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
                                 {fromWallet ? (

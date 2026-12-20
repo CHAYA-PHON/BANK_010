@@ -1,10 +1,19 @@
 import React, { useState, useEffect } from "react";
-import { Coins, ShieldCheck, KeyRound, Eye, EyeOff, Sparkles, HelpCircle } from "lucide-react";
+import { Coins, ShieldCheck, KeyRound, Eye, EyeOff, Sparkles, HelpCircle, Bot } from "lucide-react";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { db } from "../firebase";
+import { getApiUrl } from "../lib/api";
+
+export interface TokenLoginMeta {
+  method: "token";
+  tokenId: string;
+  tokenName: string;
+  permissions: string[];
+  expiresAt?: string;
+}
 
 interface LoginScreenProps {
-  onLoginSuccess: (username: string, rememberDevice?: boolean) => void;
+  onLoginSuccess: (username: string, rememberDevice?: boolean, tokenMeta?: TokenLoginMeta) => void;
   theme?: "dark" | "light";
 }
 
@@ -14,8 +23,10 @@ export default function LoginScreen({ onLoginSuccess, theme = "dark" }: LoginScr
   });
   const [pin, setPin] = useState<string>("");
   const [password, setPassword] = useState<string>("");
-  const [authMode, setAuthMode] = useState<"pin" | "password">("pin");
+  const [tokenInput, setTokenInput] = useState<string>("");
+  const [authMode, setAuthMode] = useState<"pin" | "password" | "token">("pin");
   const [showPassword, setShowPassword] = useState<boolean>(false);
+  const [showToken, setShowToken] = useState<boolean>(false);
   
   const [isSetupMode, setIsSetupMode] = useState<boolean>(false);
   const [setupUsername, setSetupUsername] = useState<string>("");
@@ -182,6 +193,68 @@ export default function LoginScreen({ onLoginSuccess, theme = "dark" }: LoginScr
     } catch (err) {
       console.error("Auth error:", err);
       setErrorMessage("เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์ กรุณาลองใหม่อีกครั้ง");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleTokenSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedToken = tokenInput.trim();
+    if (!trimmedToken) {
+      setErrorMessage("กรุณาวาง Token ที่ต้องการใช้ลงชื่อเข้าใช้");
+      return;
+    }
+    if (!trimmedToken.startsWith("fai_")) {
+      setErrorMessage("รูปแบบ Token ไม่ถูกต้อง (ต้องขึ้นต้นด้วย fai_)");
+      return;
+    }
+
+    try {
+      setIsLoading(true);
+      setErrorMessage("");
+      setSuccessMessage("");
+
+      const res = await fetch(getApiUrl("/api/auth/token-login"), {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${trimmedToken}`,
+        },
+      });
+      const json = await res.json().catch(() => null);
+
+      if (!res.ok || !json?.success || !json?.data?.username) {
+        setErrorMessage(json?.error || "Token ไม่ถูกต้อง หมดอายุ หรือถูกเพิกถอนแล้ว");
+        return;
+      }
+
+      const data = json.data as {
+        username: string;
+        userDocId: string;
+        tokenId: string;
+        tokenName: string;
+        permissions: string[];
+        expiresAt?: string | null;
+      };
+
+      // Clear raw token from component memory immediately after verification
+      setTokenInput("");
+      setShowToken(false);
+      setSuccessMessage(`ลงชื่อเข้าใช้สำเร็จ! (${data.tokenName} → ${data.username})`);
+      localStorage.setItem("last_logged_in_username", data.userDocId || data.username.toLowerCase());
+
+      setTimeout(() => {
+        onLoginSuccess(data.username, rememberDevice, {
+          method: "token",
+          tokenId: data.tokenId,
+          tokenName: data.tokenName,
+          permissions: Array.isArray(data.permissions) ? data.permissions : [],
+          expiresAt: data.expiresAt || undefined,
+        });
+      }, 450);
+    } catch (err) {
+      console.error("Token login error:", err);
+      setErrorMessage("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อตรวจสอบ Token ได้ กรุณาลองใหม่อีกครั้ง");
     } finally {
       setIsLoading(false);
     }
@@ -404,26 +477,28 @@ export default function LoginScreen({ onLoginSuccess, theme = "dark" }: LoginScr
           <div className="space-y-5">
             {/* Authenticate Existing User */}
             
-            {/* Username input */}
-            <div className="space-y-1.5">
-              <label className={`block text-xs font-semibold ${isLight ? "text-slate-500" : "text-slate-400"}`}>
-                ชื่อผู้ใช้ (Username)
-              </label>
-              <input
-                type="text"
-                value={username}
-                onChange={(e) => {
-                  setUsername(e.target.value);
-                  setErrorMessage("");
-                }}
-                placeholder="ระบุชื่อผู้ใช้ (เช่น chayaphon)"
-                className={`w-full px-4 py-2.5 rounded-xl placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-sm font-medium transition-all duration-200 ${
-                  isLight 
-                    ? "bg-slate-50 border border-slate-200 text-slate-900" 
-                    : "bg-[#121826] border border-white/10 text-white"
-                }`}
-              />
-            </div>
+            {/* Username input (hidden when signing in with Token, since Token identifies the account) */}
+            {authMode !== "token" && (
+              <div className="space-y-1.5">
+                <label className={`block text-xs font-semibold ${isLight ? "text-slate-500" : "text-slate-400"}`}>
+                  ชื่อผู้ใช้ (Username)
+                </label>
+                <input
+                  type="text"
+                  value={username}
+                  onChange={(e) => {
+                    setUsername(e.target.value);
+                    setErrorMessage("");
+                  }}
+                  placeholder="ระบุชื่อผู้ใช้ (เช่น chayaphon)"
+                  className={`w-full px-4 py-2.5 rounded-xl placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-sm font-medium transition-all duration-200 ${
+                    isLight 
+                      ? "bg-slate-50 border border-slate-200 text-slate-900" 
+                      : "bg-[#121826] border border-white/10 text-white"
+                  }`}
+                />
+              </div>
+            )}
 
             {/* Remember Device Checkbox */}
             <div className="flex items-center gap-2.5 px-1 py-0.5">
@@ -440,18 +515,20 @@ export default function LoginScreen({ onLoginSuccess, theme = "dark" }: LoginScr
                   isLight ? "text-slate-600 hover:text-slate-800" : "text-slate-300 hover:text-white"
                 }`}
               >
-                จดจำอุปกรณ์นี้ (ไม่ต้องใส่ PIN ทุกครั้ง)
+                {authMode === "token"
+                  ? "จดจำอุปกรณ์นี้ (จำเฉพาะชื่อบัญชี ไม่เก็บรหัส Token)"
+                  : "จดจำอุปกรณ์นี้ (ไม่ต้องใส่ PIN ทุกครั้ง)"}
               </label>
             </div>
 
             {/* Mode Selector */}
-            <div className={`grid grid-cols-2 gap-1.5 p-1 rounded-xl border text-xs font-bold transition-all duration-200 ${
+            <div className={`grid grid-cols-3 gap-1 p-1 rounded-xl border text-[11px] sm:text-xs font-bold transition-all duration-200 ${
               isLight ? "bg-slate-100 border-slate-200/60" : "bg-white/5 border-white/5"
             }`}>
               <button
                 type="button"
                 onClick={() => { setAuthMode("pin"); setErrorMessage(""); setPin(""); }}
-                className={`py-2 px-3 rounded-lg transition-all cursor-pointer ${
+                className={`py-2 px-2 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
                   authMode === "pin" 
                     ? "bg-indigo-600 text-white shadow-sm" 
                     : isLight 
@@ -459,12 +536,12 @@ export default function LoginScreen({ onLoginSuccess, theme = "dark" }: LoginScr
                       : "text-slate-400 hover:text-white"
                 }`}
               >
-                🔢 ปลดล็อคด้วย PIN
+                🔢 PIN
               </button>
               <button
                 type="button"
                 onClick={() => { setAuthMode("password"); setErrorMessage(""); setPassword(""); }}
-                className={`py-2 px-3 rounded-lg transition-all cursor-pointer ${
+                className={`py-2 px-2 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
                   authMode === "password" 
                     ? "bg-indigo-600 text-white shadow-sm" 
                     : isLight 
@@ -472,7 +549,20 @@ export default function LoginScreen({ onLoginSuccess, theme = "dark" }: LoginScr
                       : "text-slate-400 hover:text-white"
                 }`}
               >
-                🔒 ปลดล็อคด้วยรหัสผ่าน
+                🔒 รหัสผ่าน
+              </button>
+              <button
+                type="button"
+                onClick={() => { setAuthMode("token"); setErrorMessage(""); setSuccessMessage(""); setTokenInput(""); }}
+                className={`py-2 px-2 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                  authMode === "token" 
+                    ? "bg-cyan-600 text-white shadow-sm" 
+                    : isLight 
+                      ? "text-slate-500 hover:text-slate-800" 
+                      : "text-slate-400 hover:text-white"
+                }`}
+              >
+                🔑 Token
               </button>
             </div>
 
@@ -560,7 +650,7 @@ export default function LoginScreen({ onLoginSuccess, theme = "dark" }: LoginScr
                   </button>
                 </div>
               </div>
-            ) : (
+            ) : authMode === "password" ? (
               <form onSubmit={handlePasswordSubmit} className="space-y-4">
                 <div>
                   <label className={`block text-xs font-semibold mb-1.5 ${isLight ? "text-slate-500" : "text-slate-400"}`}>
@@ -598,6 +688,68 @@ export default function LoginScreen({ onLoginSuccess, theme = "dark" }: LoginScr
                   className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-800 text-white rounded-xl text-xs font-bold transition-all shadow-md active:scale-95 cursor-pointer"
                 >
                   {isLoading ? "กำลังตรวจสอบข้อมูล..." : "ลงชื่อเข้าใช้ด้วยรหัสผ่าน"}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleTokenSubmit} className="space-y-4">
+                <div className={`border rounded-2xl p-3.5 text-[11px] leading-relaxed ${
+                  isLight
+                    ? "bg-cyan-50/80 border-cyan-200 text-cyan-900"
+                    : "bg-cyan-500/10 border-cyan-500/25 text-cyan-200"
+                }`}>
+                  <p className="font-bold flex items-center gap-1.5 mb-1">
+                    <Bot className="w-4 h-4 shrink-0" />
+                    ลงชื่อเข้าใช้ด้วย Token (ไม่ต้องกรอกชื่อผู้ใช้/รหัสผ่าน)
+                  </p>
+                  <p className={isLight ? "text-cyan-800/80" : "text-cyan-100/70"}>
+                    วาง Token ที่ขึ้นต้นด้วย <code className="font-mono font-bold">fai_...</code> ซึ่งสร้างได้จากหน้า{" "}
+                    <span className="font-semibold">ตั้งค่า → ระบบ Token สำหรับ AI ภายนอก</span> โดยระบบจะตรวจสอบผ่านเซิร์ฟเวอร์และไม่บันทึกรหัส Token ไว้ในเครื่อง
+                  </p>
+                </div>
+
+                <div>
+                  <label className={`block text-xs font-semibold mb-1.5 ${isLight ? "text-slate-500" : "text-slate-400"}`}>
+                    รหัส Access Token
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showToken ? "text" : "password"}
+                      value={tokenInput}
+                      disabled={isLoading}
+                      onChange={(e) => {
+                        setTokenInput(e.target.value);
+                        setErrorMessage("");
+                      }}
+                      placeholder="วาง Token เช่น fai_xxxxxxxx..."
+                      autoComplete="off"
+                      spellCheck={false}
+                      className={`w-full pl-10 pr-10 py-2.5 rounded-xl placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-cyan-500/20 focus:border-cyan-500 text-sm font-mono transition-all duration-200 ${
+                        isLight 
+                          ? "bg-slate-50 border border-slate-200 text-slate-900" 
+                          : "bg-[#121826] border border-white/10 text-white"
+                      }`}
+                      required
+                    />
+                    <KeyRound className={`w-4 h-4 absolute left-3.5 top-3.5 ${isLight ? "text-cyan-600" : "text-cyan-400"}`} />
+                    <button
+                      type="button"
+                      disabled={isLoading}
+                      onClick={() => setShowToken(!showToken)}
+                      className={`absolute right-3.5 top-3 transition-colors cursor-pointer ${isLight ? "text-slate-400 hover:text-slate-600" : "text-slate-400 hover:text-white"}`}
+                      title={showToken ? "ซ่อน Token" : "แสดง Token"}
+                    >
+                      {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full py-3 bg-cyan-600 hover:bg-cyan-500 disabled:bg-cyan-800 text-white rounded-xl text-xs font-bold transition-all shadow-md active:scale-95 cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>{isLoading ? "กำลังตรวจสอบ Token..." : "ลงชื่อเข้าใช้ด้วย Token"}</span>
                 </button>
               </form>
             )}

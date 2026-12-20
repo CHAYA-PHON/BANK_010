@@ -148,12 +148,12 @@ export default function TransactionForm({
   const applyCalcValue = () => {
     const finalVal = calcResult || evaluateExpression(calcExpression)?.toString() || calcExpression;
     if (finalVal && !isNaN(Number(finalVal))) {
-      setAmount(finalVal);
+      syncDebtAndInterestAmounts(selectedDebtIds, debtAllocations, finalVal, undefined, undefined);
       setShowCalculator(false);
     } else {
       const evaluated = evaluateExpression(calcExpression);
       if (evaluated !== null) {
-        setAmount(evaluated.toString());
+        syncDebtAndInterestAmounts(selectedDebtIds, debtAllocations, evaluated.toString(), undefined, undefined);
         setShowCalculator(false);
       }
     }
@@ -181,6 +181,23 @@ export default function TransactionForm({
       setSelectedDebtId(initialData.debtId || "");
       setPrincipalAmount(initialData.principalAmount !== undefined ? initialData.principalAmount.toString() : "");
       setInterestAmount(initialData.interestAmount !== undefined ? initialData.interestAmount.toString() : "");
+
+      if (initialData.debtPaymentsBreakdown && initialData.debtPaymentsBreakdown.length > 0) {
+        const ids = initialData.debtPaymentsBreakdown.map((b) => b.debtId);
+        const allocs: Record<string, string> = {};
+        initialData.debtPaymentsBreakdown.forEach((b) => {
+          allocs[b.debtId] = (b.principalAmount !== undefined ? b.principalAmount : b.amount).toString();
+        });
+        setSelectedDebtIds(ids);
+        setDebtAllocations(allocs);
+      } else if (initialData.debtId) {
+        setSelectedDebtIds([initialData.debtId]);
+        const pVal = initialData.principalAmount !== undefined ? initialData.principalAmount : initialData.amount || 0;
+        setDebtAllocations({ [initialData.debtId]: pVal.toString() });
+      } else {
+        setSelectedDebtIds([]);
+        setDebtAllocations({});
+      }
     } else {
       setType("expense");
       setAmount("");
@@ -193,6 +210,8 @@ export default function TransactionForm({
       setWalletId(defaultWalletId);
       setToWalletId(defaultToWalletId);
       setSelectedDebtId("");
+      setSelectedDebtIds([]);
+      setDebtAllocations({});
       setPrincipalAmount("");
       setInterestAmount("");
     }
@@ -222,6 +241,87 @@ export default function TransactionForm({
     return map;
   }, [activeDebtsForRepayment]);
 
+  // Helper function to sync Amounts, Principal, and Interest according to rules:
+  // 1. "ยอดชำระสัญญานี้ (฿)" in selected debts is the principal amount per contract
+  // 2. Principal amount (ยอดเงินต้น) is automatically calculated as the sum of contract allocations
+  // 3. Total Amount (จำนวนเงิน THB) = Principal Amount + Interest Amount
+  // 4. Interest Amount = Total Amount - Principal Amount
+  const syncDebtAndInterestAmounts = (
+    updatedIds: string[],
+    updatedAllocations: Record<string, string>,
+    overrideAmount?: string,
+    overridePrincipal?: string,
+    overrideInterest?: string
+  ) => {
+    // Calculate total allocated principal from selected debt contracts
+    const totalAllocatedPrincipal = updatedIds.reduce((sum, id) => {
+      const val = parseFloat(updatedAllocations[id]);
+      return sum + (isNaN(val) ? 0 : val);
+    }, 0);
+
+    let newPrincipalStr = overridePrincipal;
+    if (newPrincipalStr === undefined) {
+      if (updatedIds.length > 0) {
+        newPrincipalStr = totalAllocatedPrincipal > 0 ? totalAllocatedPrincipal.toString() : "0";
+      } else {
+        newPrincipalStr = principalAmount;
+      }
+    }
+
+    setPrincipalAmount(newPrincipalStr);
+    const p = parseFloat(newPrincipalStr) || 0;
+
+    if (overrideAmount !== undefined) {
+      // User typed or updated Total Amount (THB)
+      setAmount(overrideAmount);
+      const tot = parseFloat(overrideAmount) || 0;
+      if (tot >= p && p > 0) {
+        const calculatedInterest = Math.max(0, tot - p);
+        setInterestAmount(calculatedInterest > 0 ? calculatedInterest.toString() : "0");
+      } else if (tot < p && p > 0) {
+        setInterestAmount("0");
+      }
+    } else if (overrideInterest !== undefined) {
+      // User typed Interest Amount
+      setInterestAmount(overrideInterest);
+      const i = parseFloat(overrideInterest) || 0;
+      const calculatedTotal = p + i;
+      if (calculatedTotal > 0) {
+        setAmount(calculatedTotal.toString());
+      }
+    } else if (overridePrincipal !== undefined) {
+      // User edited Principal Amount directly
+      const curTotal = parseFloat(amount) || 0;
+      const curInterest = parseFloat(interestAmount) || 0;
+      if (curInterest > 0) {
+        const calculatedTotal = p + curInterest;
+        setAmount(calculatedTotal > 0 ? calculatedTotal.toString() : "");
+      } else if (curTotal >= p) {
+        const calculatedInterest = Math.max(0, curTotal - p);
+        setInterestAmount(calculatedInterest > 0 ? calculatedInterest.toString() : "0");
+      } else {
+        setAmount(p > 0 ? p.toString() : "");
+        setInterestAmount("0");
+      }
+    } else {
+      // Called from Debt selection or Allocation change
+      const curInterest = parseFloat(interestAmount) || 0;
+      if (curInterest > 0) {
+        const calculatedTotal = p + curInterest;
+        setAmount(calculatedTotal > 0 ? calculatedTotal.toString() : "");
+      } else {
+        const curTotal = parseFloat(amount) || 0;
+        if (curTotal > p) {
+          const calculatedInterest = Math.max(0, curTotal - p);
+          setInterestAmount(calculatedInterest > 0 ? calculatedInterest.toString() : "0");
+        } else {
+          setAmount(p > 0 ? p.toString() : "");
+          setInterestAmount("0");
+        }
+      }
+    }
+  };
+
   // Helper functions for multi-debt selection and allocation
   const toggleDebtSelection = (d: Debt) => {
     let updatedIds: string[];
@@ -232,22 +332,15 @@ export default function TransactionForm({
       delete updatedAllocations[d.id];
     } else {
       updatedIds = [...selectedDebtIds, d.id];
-      if (!updatedAllocations[d.id]) {
-        updatedAllocations[d.id] = d.remainingAmount.toString();
+      if (updatedAllocations[d.id] === undefined) {
+        updatedAllocations[d.id] = "0";
       }
     }
 
     setSelectedDebtIds(updatedIds);
     setDebtAllocations(updatedAllocations);
 
-    const newTotal = updatedIds.reduce((sum, id) => {
-      const val = parseFloat(updatedAllocations[id]);
-      return sum + (isNaN(val) ? 0 : val);
-    }, 0);
-
-    if (newTotal > 0) {
-      setAmount(newTotal.toString());
-    }
+    syncDebtAndInterestAmounts(updatedIds, updatedAllocations);
 
     if (updatedIds.length === 1) {
       const single = debts.find((item) => item.id === updatedIds[0]);
@@ -281,8 +374,8 @@ export default function TransactionForm({
       const newIdsToAdd = groupIds.filter((id) => !selectedDebtIds.includes(id));
       updatedIds = [...selectedDebtIds, ...newIdsToAdd];
       groupItems.forEach((item) => {
-        if (!updatedAllocations[item.id]) {
-          updatedAllocations[item.id] = item.remainingAmount.toString();
+        if (updatedAllocations[item.id] === undefined) {
+          updatedAllocations[item.id] = "0";
         }
       });
     }
@@ -290,14 +383,7 @@ export default function TransactionForm({
     setSelectedDebtIds(updatedIds);
     setDebtAllocations(updatedAllocations);
 
-    const newTotal = updatedIds.reduce((sum, id) => {
-      const val = parseFloat(updatedAllocations[id]);
-      return sum + (isNaN(val) ? 0 : val);
-    }, 0);
-
-    if (newTotal > 0) {
-      setAmount(newTotal.toString());
-    }
+    syncDebtAndInterestAmounts(updatedIds, updatedAllocations);
 
     if (updatedIds.length === 1) {
       const single = debts.find((item) => item.id === updatedIds[0]);
@@ -320,15 +406,7 @@ export default function TransactionForm({
   const handleAllocationChange = (debtId: string, valStr: string) => {
     const updatedAllocations = { ...debtAllocations, [debtId]: valStr };
     setDebtAllocations(updatedAllocations);
-
-    const newTotal = selectedDebtIds.reduce((sum, id) => {
-      const val = parseFloat(updatedAllocations[id]);
-      return sum + (isNaN(val) ? 0 : val);
-    }, 0);
-
-    if (newTotal > 0) {
-      setAmount(newTotal.toString());
-    }
+    syncDebtAndInterestAmounts(selectedDebtIds, updatedAllocations);
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -616,7 +694,7 @@ export default function TransactionForm({
         {/* Amount input with Calculator integration */}
         <div className="relative">
           <div className="flex items-center justify-between mb-1">
-            <label className="block text-xs font-semibold text-slate-400">จำนวนเงิน (THB)</label>
+            <label className="block text-xs font-semibold text-slate-400">จำนวนเงิน (THB) (รวมเงินต้น + ดอกเบี้ย)</label>
             <button
               type="button"
               onClick={() => {
@@ -643,7 +721,7 @@ export default function TransactionForm({
               type="number"
               step="any"
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
+              onChange={(e) => syncDebtAndInterestAmounts(selectedDebtIds, debtAllocations, e.target.value, undefined, undefined)}
               placeholder="0.00"
               className="w-full pl-8 pr-12 py-2 bg-white/5 border border-white/10 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-base font-semibold text-white"
               required
@@ -1322,22 +1400,14 @@ export default function TransactionForm({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                  🏛️ ยอดเงินต้น (บาท)
+                  🏛️ ยอดเงินต้น (บาท) <span className="text-[10px] text-indigo-400 font-normal">(ระบบระบุอัตโนมัติ)</span>
                 </label>
                 <input
                   type="number"
                   step="any"
                   min="0"
                   value={principalAmount}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setPrincipalAmount(val);
-                    const p = parseFloat(val);
-                    const tot = parseFloat(amount);
-                    if (!isNaN(p) && !isNaN(tot) && tot >= p) {
-                      setInterestAmount((tot - p).toString());
-                    }
-                  }}
+                  onChange={(e) => syncDebtAndInterestAmounts(selectedDebtIds, debtAllocations, undefined, e.target.value, undefined)}
                   placeholder="เช่น 4,500"
                   className="w-full px-3 py-2 bg-[#1e293b] border border-white/10 rounded-xl text-white text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-indigo-500/30"
                 />
@@ -1345,22 +1415,14 @@ export default function TransactionForm({
 
               <div>
                 <label className="block text-[11px] font-semibold text-rose-300 mb-1">
-                  📈 ยอดดอกเบี้ย (บาท)
+                  📈 ยอดดอกเบี้ย (บาท) <span className="text-[10px] text-rose-400 font-normal">(คำนวณจาก จำนวนเงิน - ยอดเงินต้น)</span>
                 </label>
                 <input
                   type="number"
                   step="any"
                   min="0"
                   value={interestAmount}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setInterestAmount(val);
-                    const i = parseFloat(val);
-                    const tot = parseFloat(amount);
-                    if (!isNaN(i) && !isNaN(tot) && tot >= i) {
-                      setPrincipalAmount((tot - i).toString());
-                    }
-                  }}
+                  onChange={(e) => syncDebtAndInterestAmounts(selectedDebtIds, debtAllocations, undefined, undefined, e.target.value)}
                   placeholder="เช่น 500"
                   className="w-full px-3 py-2 bg-[#1e293b] border border-white/10 rounded-xl text-white text-xs font-bold focus:outline-hidden focus:ring-2 focus:ring-rose-500/30"
                 />
@@ -1541,7 +1603,7 @@ export default function TransactionForm({
                                       {isChecked && (
                                         <div className="mt-2 pt-2 border-t border-rose-500/20 flex items-center gap-2">
                                           <span className="text-[10px] font-bold text-rose-300 whitespace-nowrap">
-                                            ยอดชำระสัญญานี้ (฿):
+                                            ยอดชำระสัญญานี้ (เงินต้น) (฿):
                                           </span>
                                           <input
                                             type="number"

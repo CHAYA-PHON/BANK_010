@@ -1,5 +1,6 @@
 import { useState, useEffect, FormEvent } from "react";
 import { Wallet, Transaction } from "../types";
+import ConfirmDialog from "./ConfirmDialog";
 import { 
   Plus, Edit, Trash2, Landmark, Wallet as WalletIcon, CreditCard, 
   HelpCircle, ArrowRightLeft, X, Check, ArrowRight, TrendingUp, Sparkles, Coins,
@@ -248,6 +249,11 @@ export default function WalletManager({
   const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
   const [editingWallet, setEditingWallet] = useState<Wallet | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    message: string;
+    onConfirm: () => void;
+  } | null>(null);
 
   // Form states - Wallet
   const [walletName, setWalletName] = useState("");
@@ -700,9 +706,11 @@ export default function WalletManager({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                if (confirm(`คุณต้องการลบกระเป๋าเงิน "${selectedWallet.name}" ใช่หรือไม่? (ธุรกรรมที่เคยเกิดขึ้นในกระเป๋านี้จะไม่แสดงผลในกระเป๋า แต่ประวัติจะยังอยู่ในระบบ)`)) {
-                                  onDeleteWallet(selectedWallet.id);
-                                }
+                                setPendingConfirm({
+                                  title: "ยืนยันการลบกระเป๋าเงิน",
+                                  message: `คุณต้องการลบกระเป๋าเงิน "${selectedWallet.name}" ใช่หรือไม่? (ธุรกรรมที่เคยเกิดขึ้นในกระเป๋านี้จะไม่แสดงผลในกระเป๋า แต่ประวัติจะยังอยู่ในระบบ)`,
+                                  onConfirm: () => onDeleteWallet(selectedWallet.id),
+                                });
                               }}
                               className={`p-1.5 rounded-lg border transition-all cursor-pointer ${
                                 theme === "light"
@@ -1369,12 +1377,23 @@ export default function WalletManager({
                               </span>
                             </div>
                             
-                            <div className={`flex items-center gap-2 text-[11px] mt-0.5 ${
+                            <div className={`flex items-center gap-2 text-[11px] mt-0.5 flex-wrap ${
                               theme === "light" ? "text-slate-500" : "text-slate-400"
                             }`}>
                               <span>📅 {tx.date}</span>
                               {tx.time && <span>⏰ {tx.time}</span>}
                               {tx.note && <span className="italic text-slate-500">({tx.note})</span>}
+                              {tx.createdByAI && tx.sourceAiName && (
+                                <span
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-bold border ${
+                                    theme === "light"
+                                      ? "bg-cyan-50 text-cyan-700 border-cyan-200"
+                                      : "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
+                                  }`}
+                                >
+                                  🤖 จาก {tx.sourceAiName}
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -1412,9 +1431,11 @@ export default function WalletManager({
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    if (confirm(`คุณต้องการลบรายการ "${tx.merchantName}" (฿${tx.amount.toLocaleString()}) ใช่หรือไม่? (ยอดเงินในกระเป๋าจะคืนกลับเข้าสู่อัตโนมัติ)`)) {
-                                      onDeleteTransaction(tx.id);
-                                    }
+                                    setPendingConfirm({
+                                      title: "ยืนยันการลบรายการ",
+                                      message: `คุณต้องการลบรายการ "${tx.merchantName}" (฿${tx.amount.toLocaleString()}) ใช่หรือไม่? (ยอดเงินในกระเป๋าจะคืนกลับให้อัตโนมัติ)`,
+                                      onConfirm: () => onDeleteTransaction(tx.id),
+                                    });
                                   }}
                                   className="p-1.5 hover:bg-white/10 rounded-lg text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
                                   title="ลบรายการนี้"
@@ -1835,6 +1856,18 @@ export default function WalletManager({
           </form>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title || ""}
+        message={pendingConfirm?.message || ""}
+        onConfirm={() => {
+          const action = pendingConfirm?.onConfirm;
+          setPendingConfirm(null);
+          action?.();
+        }}
+        onCancel={() => setPendingConfirm(null)}
+      />
     </div>
   );
 }

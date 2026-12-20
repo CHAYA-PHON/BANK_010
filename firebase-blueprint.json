@@ -15,7 +15,11 @@
         "imageUrl": "string",
         "createdAt": "string",
         "walletId": "string",
-        "toWalletId": "string"
+        "toWalletId": "string",
+        "createdByAI": "boolean",
+        "sourceType": "string",
+        "sourceAiName": "string",
+        "sourceAiTokenId": "string"
       }
     },
     {
@@ -46,7 +50,11 @@
         "description": "string",
         "dueDate": "string",
         "status": "string",
-        "createdAt": "string"
+        "createdAt": "string",
+        "createdByAI": "boolean",
+        "sourceType": "string",
+        "sourceAiName": "string",
+        "sourceAiTokenId": "string"
       }
     },
     {
@@ -59,7 +67,11 @@
         "walletId": "string",
         "date": "string",
         "note": "string",
-        "createdAt": "string"
+        "createdAt": "string",
+        "createdByAI": "boolean",
+        "sourceType": "string",
+        "sourceAiName": "string",
+        "sourceAiTokenId": "string"
       }
     },
     {
@@ -142,6 +154,77 @@
       "fields": {
         "earnings": "array",
         "deductions": "array",
+        "updatedAt": "string"
+      }
+    },
+    {
+      "name": "ai_tokens",
+      "description": "External AI access tokens (hashed) stored under each user",
+      "fields": {
+        "id": "string",
+        "name": "string",
+        "description": "string",
+        "tokenPrefix": "string",
+        "tokenHash": "string",
+        "tokenEncrypted": "string",
+        "tokenEncSalt": "string",
+        "tokenEncIv": "string",
+        "tokenEncTag": "string",
+        "hasEncryptedVault": "boolean",
+        "permissions": "array",
+        "isActive": "boolean",
+        "expiresAt": "string",
+        "lastUsedAt": "string",
+        "usageCount": "number",
+        "createdAt": "string"
+      }
+    },
+    {
+      "name": "ai_token_index",
+      "description": "Hashed token lookup index mapping tokenHash to userDocId and tokenId",
+      "fields": {
+        "tokenHash": "string",
+        "userDocId": "string",
+        "tokenId": "string",
+        "isActive": "boolean",
+        "createdAt": "string"
+      }
+    },
+    {
+      "name": "ai_audit_logs",
+      "description": "Activity and mutation audit log (read/create/update/delete/login/sandbox) for external AI tokens",
+      "fields": {
+        "id": "string",
+        "tokenId": "string",
+        "tokenName": "string",
+        "action": "string",
+        "resource": "string",
+        "resourceId": "string",
+        "method": "string",
+        "endpoint": "string",
+        "summary": "string",
+        "isSandbox": "boolean",
+        "beforeData": "object",
+        "afterData": "object",
+        "createdAt": "string"
+      }
+    },
+    {
+      "name": "ai_sandbox_transactions",
+      "description": "Isolated test transactions created by AI or sandbox tester without touching primary user data",
+      "fields": {
+        "id": "string",
+        "type": "string",
+        "amount": "number",
+        "category": "string",
+        "merchantName": "string",
+        "date": "string",
+        "time": "string",
+        "note": "string",
+        "walletLabel": "string",
+        "sourceAiName": "string",
+        "sourceAiTokenId": "string",
+        "createdAt": "string",
         "updatedAt": "string"
       }
     }

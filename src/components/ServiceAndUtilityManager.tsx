@@ -2,6 +2,7 @@ import React, { useState, useMemo } from "react";
 import { 
   UtilityBill, VehicleService, AcService, Wallet, Transaction, VehicleLog, AcLog, FuelLog, MaintenanceLog 
 } from "../types";
+import ConfirmDialog from "./ConfirmDialog";
 import { 
   Zap, Droplet, Car, Snowflake, Gauge, Calendar, Plus, Trash2, Edit3, 
   CheckCircle2, AlertTriangle, Clock, History, BarChart3, TrendingUp, TrendingDown,
@@ -33,6 +34,11 @@ export default function ServiceAndUtilityManager({
   theme = "dark"
 }: ServiceAndUtilityManagerProps) {
   const [activeTab, setActiveTab] = useState<"utilities" | "vehicles" | "ac">("utilities");
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    message: string;
+    onConfirm: () => void;
+  } | null>(null);
 
   // Helper date utility
   const formatMonthTh = (yyyyMm: string) => {
@@ -272,9 +278,11 @@ export default function ServiceAndUtilityManager({
   };
 
   const handleDeleteBill = (id: string) => {
-    if (confirm("คุณแน่ใจหรือไม่ว่าต้องการลบบิลนี้?")) {
-      onSaveUtilityBills(utilityBills.filter(b => b.id !== id));
-    }
+    setPendingConfirm({
+      title: "ยืนยันการลบบิล",
+      message: "คุณแน่ใจหรือไม่ว่าต้องการลบบิลนี้?",
+      onConfirm: () => onSaveUtilityBills(utilityBills.filter(b => b.id !== id)),
+    });
   };
 
   // Utility Bill Sorting & Monthly/Yearly Stats
@@ -575,9 +583,11 @@ export default function ServiceAndUtilityManager({
   };
 
   const handleDeleteVehicle = (id: string) => {
-    if (confirm("คุณแน่ใจหรือไม่ว่าต้องการลบรายการรถนี้?")) {
-      onSaveVehicles(vehicles.filter(v => v.id !== id));
-    }
+    setPendingConfirm({
+      title: "ยืนยันการลบรายการรถ",
+      message: "คุณแน่ใจหรือไม่ว่าต้องการลบรายการรถนี้?",
+      onConfirm: () => onSaveVehicles(vehicles.filter(v => v.id !== id)),
+    });
   };
 
   // Fuel Refill Handlers
@@ -679,20 +689,25 @@ export default function ServiceAndUtilityManager({
   };
 
   const handleDeleteFuelLog = (vehicleId: string, logId: string) => {
-    if (!confirm("คุณแน่ใจหรือไม่ว่าต้องการลบประวัติการเติมน้ำมันนี้?")) return;
-    const targetVehicle = vehicles.find(v => v.id === vehicleId);
-    if (!targetVehicle) return;
+    setPendingConfirm({
+      title: "ยืนยันการลบประวัติเติมน้ำมัน",
+      message: "คุณแน่ใจหรือไม่ว่าต้องการลบประวัติการเติมน้ำมันนี้?",
+      onConfirm: () => {
+        const targetVehicle = vehicles.find(v => v.id === vehicleId);
+        if (!targetVehicle) return;
 
-    let updatedHistory = (targetVehicle.fuelHistory || []).filter(f => f.id !== logId);
-    updatedHistory = computeFuelHistoryWithKml(updatedHistory);
+        let updatedHistory = (targetVehicle.fuelHistory || []).filter(f => f.id !== logId);
+        updatedHistory = computeFuelHistoryWithKml(updatedHistory);
 
-    const updatedVehicle = { ...targetVehicle, fuelHistory: updatedHistory };
-    const updatedList = vehicles.map(v => v.id === vehicleId ? updatedVehicle : v);
-    onSaveVehicles(updatedList);
+        const updatedVehicle = { ...targetVehicle, fuelHistory: updatedHistory };
+        const updatedList = vehicles.map(v => v.id === vehicleId ? updatedVehicle : v);
+        onSaveVehicles(updatedList);
 
-    if (viewHistoryVehicle && viewHistoryVehicle.id === vehicleId) {
-      setViewHistoryVehicle(updatedVehicle);
-    }
+        if (viewHistoryVehicle && viewHistoryVehicle.id === vehicleId) {
+          setViewHistoryVehicle(updatedVehicle);
+        }
+      },
+    });
   };
 
   // Maintenance Handlers
@@ -779,18 +794,23 @@ export default function ServiceAndUtilityManager({
   };
 
   const handleDeleteMaintenanceLog = (vehicleId: string, logId: string) => {
-    if (!confirm("คุณแน่ใจหรือไม่ว่าต้องการลบประวัติค่าซ่อมบำรุงนี้?")) return;
-    const targetVehicle = vehicles.find(v => v.id === vehicleId);
-    if (!targetVehicle) return;
+    setPendingConfirm({
+      title: "ยืนยันการลบประวัติซ่อมบำรุง",
+      message: "คุณแน่ใจหรือไม่ว่าต้องการลบประวัติค่าซ่อมบำรุงนี้?",
+      onConfirm: () => {
+        const targetVehicle = vehicles.find(v => v.id === vehicleId);
+        if (!targetVehicle) return;
 
-    const updatedHistory = (targetVehicle.maintenanceHistory || []).filter(m => m.id !== logId);
-    const updatedVehicle = { ...targetVehicle, maintenanceHistory: updatedHistory };
-    const updatedList = vehicles.map(v => v.id === vehicleId ? updatedVehicle : v);
-    onSaveVehicles(updatedList);
+        const updatedHistory = (targetVehicle.maintenanceHistory || []).filter(m => m.id !== logId);
+        const updatedVehicle = { ...targetVehicle, maintenanceHistory: updatedHistory };
+        const updatedList = vehicles.map(v => v.id === vehicleId ? updatedVehicle : v);
+        onSaveVehicles(updatedList);
 
-    if (viewHistoryVehicle && viewHistoryVehicle.id === vehicleId) {
-      setViewHistoryVehicle(updatedVehicle);
-    }
+        if (viewHistoryVehicle && viewHistoryVehicle.id === vehicleId) {
+          setViewHistoryVehicle(updatedVehicle);
+        }
+      },
+    });
   };
 
   const handleOpenMileageUpdate = (v: VehicleService) => {
@@ -958,9 +978,11 @@ export default function ServiceAndUtilityManager({
   };
 
   const handleDeleteAc = (id: string) => {
-    if (confirm("คุณแน่ใจหรือไม่ว่าต้องการลบรายการแอร์นี้?")) {
-      onSaveAcServices(acServices.filter(a => a.id !== id));
-    }
+    setPendingConfirm({
+      title: "ยืนยันการลบรายการแอร์",
+      message: "คุณแน่ใจหรือไม่ว่าต้องการลบรายการแอร์นี้?",
+      onConfirm: () => onSaveAcServices(acServices.filter(a => a.id !== id)),
+    });
   };
 
   const handleOpenAcCleanLog = (ac: AcService) => {
@@ -3970,6 +3992,18 @@ export default function ServiceAndUtilityManager({
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title || ""}
+        message={pendingConfirm?.message || ""}
+        onConfirm={() => {
+          const action = pendingConfirm?.onConfirm;
+          setPendingConfirm(null);
+          action?.();
+        }}
+        onCancel={() => setPendingConfirm(null)}
+      />
     </div>
   );
 }

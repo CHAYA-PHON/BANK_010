@@ -1,5 +1,6 @@
 import { useState, useMemo, FormEvent } from "react";
 import { Debt, DebtPayment, Wallet, DEBT_CATEGORIES } from "../types";
+import ConfirmDialog from "./ConfirmDialog";
 import { 
   Plus, Check, Trash2, Calendar, User, Clock, 
   ArrowRight, Landmark, FileText, ChevronDown, ChevronUp, AlertCircle,
@@ -56,6 +57,7 @@ export default function DebtManager({
 
   // Expanded Groups in Grouped View
   const [expandedGroupKeys, setExpandedGroupKeys] = useState<Record<string, boolean>>({});
+  const [pendingDeletePayment, setPendingDeletePayment] = useState<DebtPayment | null>(null);
 
   // Autocomplete Name History from existing debts
   const lenderHistory = useMemo(() => {
@@ -286,6 +288,11 @@ export default function DebtManager({
     // Minimum monthly payment
     if (debt.minimumMonthlyPayment && debt.minimumMonthlyPayment > 0) {
       badges.push(<span key="min_pay" className="px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-300 border border-rose-500/20 text-[9px] font-bold">💳 ขั้นต่ำ ฿{debt.minimumMonthlyPayment.toLocaleString()}/เดือน</span>);
+    }
+
+    // External AI attribution
+    if (debt.createdByAI && debt.sourceAiName) {
+      badges.push(<span key="ai_source" className="px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-[9px] font-bold">🤖 จาก {debt.sourceAiName}</span>);
     }
 
     return badges;
@@ -2189,17 +2196,18 @@ export default function DebtManager({
                                             </div>
                                             <span className="text-[8px] text-slate-400">{p.date} • {wName}</span>
                                             {p.note && <span className="text-[9px] text-slate-400 block italic">({p.note})</span>}
+                                            {p.createdByAI && p.sourceAiName && (
+                                              <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-[8px] font-bold">
+                                                🤖 จาก {p.sourceAiName}
+                                              </span>
+                                            )}
                                           </div>
                                           <div className="flex items-center gap-1 shrink-0">
                                             <span className="text-emerald-400 font-bold">สำเร็จ</span>
                                             {onDeleteDebtPayment && (
                                               <button
                                                 type="button"
-                                                onClick={() => {
-                                                  if (confirm(`คุณต้องการลบรายการชำระคืนนี้ (฿${p.amount.toLocaleString()}) ใช่หรือไม่?\n\nระบบจะคืนค่ายอดหนี้คงค้าง และลบรายการบันทึกประจำวันให้อัตโนมัติ`)) {
-                                                    onDeleteDebtPayment(p.id);
-                                                  }
-                                                }}
+                                                onClick={() => setPendingDeletePayment(p)}
                                                 className="p-1 hover:bg-rose-500/20 text-slate-500 hover:text-rose-400 rounded transition-colors cursor-pointer"
                                                 title="ลบประวัติชำระคืนนี้"
                                               >
@@ -2376,17 +2384,18 @@ export default function DebtManager({
                                   {p.date} • ใช้กระเป๋า: {wName}
                                 </span>
                                 {p.note && <span className="text-[10px] text-slate-400 block italic">({p.note})</span>}
+                                {p.createdByAI && p.sourceAiName && (
+                                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-[9px] font-bold">
+                                    🤖 จาก {p.sourceAiName}
+                                  </span>
+                                )}
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
                                 <span className="text-[10px] text-emerald-400 font-bold">สำเร็จ</span>
                                 {onDeleteDebtPayment && (
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      if (confirm(`คุณต้องการลบรายการชำระคืนนี้ (฿${p.amount.toLocaleString()}) ใช่หรือไม่?\n\nระบบจะคืนค่ายอดหนี้คงค้าง และลบรายการบันทึกประจำวันให้อัตโนมัติ`)) {
-                                        onDeleteDebtPayment(p.id);
-                                      }
-                                    }}
+                                    onClick={() => setPendingDeletePayment(p)}
                                     className="p-1 hover:bg-rose-500/20 text-slate-500 hover:text-rose-400 rounded transition-colors cursor-pointer"
                                     title="ลบประวัติชำระคืนนี้"
                                   >
@@ -2406,6 +2415,23 @@ export default function DebtManager({
           })}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDeletePayment)}
+        title="ยืนยันการลบรายการชำระคืน"
+        message={
+          pendingDeletePayment
+            ? `คุณต้องการลบรายการชำระคืนนี้ (฿${pendingDeletePayment.amount.toLocaleString()}) ใช่หรือไม่?\n\nระบบจะคืนค่ายอดหนี้คงค้าง และลบรายการบันทึกประจำวันให้อัตโนมัติ`
+            : ""
+        }
+        onConfirm={() => {
+          if (pendingDeletePayment && onDeleteDebtPayment) {
+            onDeleteDebtPayment(pendingDeletePayment.id);
+          }
+          setPendingDeletePayment(null);
+        }}
+        onCancel={() => setPendingDeletePayment(null)}
+      />
     </div>
   );
 }

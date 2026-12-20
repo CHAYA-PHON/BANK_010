@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { CATEGORIES, DEFAULT_CATEGORY_INFO, Transaction, TransactionType, Wallet } from "../types";
 import CategoryIcon from "./CategoryIcon";
-import { Search, Filter, Calendar, Trash2, ArrowUpDown, ImageIcon, X, Edit, Eye, ArrowRight } from "lucide-react";
+import ConfirmDialog from "./ConfirmDialog";
+import { Search, Filter, Calendar, Trash2, ArrowUpDown, ImageIcon, X, Edit, Eye, ArrowRight, Bot } from "lucide-react";
 
 interface HistoryListProps {
   transactions: Transaction[];
@@ -16,6 +17,7 @@ export default function HistoryList({ transactions, onDelete, onEdit, wallets }:
   const [filterCategory, setFilterCategory] = useState<string>("all");
   const [sortBy, setSortBy] = useState<"date-desc" | "date-asc" | "amount-desc" | "amount-asc">("date-desc");
   const [viewImageUrl, setViewImageUrl] = useState<string | null>(null);
+  const [pendingDeleteTx, setPendingDeleteTx] = useState<Transaction | null>(null);
 
   // Format Thai dates
   const formatThaiDate = (dateStr: string) => {
@@ -41,7 +43,8 @@ export default function HistoryList({ transactions, onDelete, onEdit, wallets }:
       const matchSearch =
         tx.merchantName.toLowerCase().includes(searchLower) ||
         (tx.note && tx.note.toLowerCase().includes(searchLower)) ||
-        tx.category.toLowerCase().includes(searchLower);
+        tx.category.toLowerCase().includes(searchLower) ||
+        (tx.sourceAiName && tx.sourceAiName.toLowerCase().includes(searchLower));
 
       // Type match
       const matchType = filterType === "all" || tx.type === filterType;
@@ -221,6 +224,16 @@ export default function HistoryList({ transactions, onDelete, onEdit, wallets }:
                       ) : null}
 
                       {tx.note && <span className="truncate max-w-[120px] sm:max-w-xs text-slate-400 italic">| {tx.note}</span>}
+
+                      {tx.createdByAI && tx.sourceAiName && (
+                        <span
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-bold text-[10px]"
+                          title={`บันทึกโดย AI ภายนอก: ${tx.sourceAiName}`}
+                        >
+                          <Bot className="w-2.5 h-2.5" />
+                          <span>จาก {tx.sourceAiName}</span>
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -246,11 +259,8 @@ export default function HistoryList({ transactions, onDelete, onEdit, wallets }:
                       <Edit className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                     </button>
                     <button
-                      onClick={() => {
-                        if (confirm("คุณแน่ใจหรือไม่ว่าต้องการลบรายการนี้?")) {
-                          onDelete(tx.id);
-                        }
-                      }}
+                      type="button"
+                      onClick={() => setPendingDeleteTx(tx)}
                       className="p-2 sm:p-1.5 hover:bg-white/10 text-slate-400 hover:text-rose-400 rounded-lg transition-colors cursor-pointer"
                       title="ลบรายการ"
                     >
@@ -293,6 +303,23 @@ export default function HistoryList({ transactions, onDelete, onEdit, wallets }:
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteTx)}
+        title="ยืนยันการลบรายการ"
+        message={
+          pendingDeleteTx
+            ? `คุณต้องการลบรายการ "${pendingDeleteTx.merchantName}" (฿${pendingDeleteTx.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}) ใช่หรือไม่?`
+            : ""
+        }
+        onConfirm={() => {
+          if (pendingDeleteTx) {
+            onDelete(pendingDeleteTx.id);
+            setPendingDeleteTx(null);
+          }
+        }}
+        onCancel={() => setPendingDeleteTx(null)}
+      />
     </div>
   );
 }

@@ -32,5 +32,8 @@ service cloud.firestore {
     match /utility_bills/{billId} {
       allow read, write: if true;
     }
+    match /ai_token_index/{tokenHash} {
+      allow read, write: if true;
+    }
   }
 }

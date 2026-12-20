@@ -23,6 +23,10 @@ export interface Transaction {
     principalAmount?: number;
     interestAmount?: number;
   }[]; // Optional list of multi-debt payments with principal/interest split
+  createdByAI?: boolean; // true เมื่อบันทึกโดย Token AI ภายนอก
+  sourceType?: "user" | "ai"; // แหล่งที่มาของรายการ
+  sourceAiName?: string; // ชื่อ AI ผู้ลงข้อมูล เช่น "Claude", "ChatGPT", "n8n"
+  sourceAiTokenId?: string; // ID ของ Token ที่ใช้บันทึก
 }
 
 export interface Wallet {
@@ -80,6 +84,10 @@ export interface Debt {
   paymentCycleDay?: number; // เช่น ทุกวันที่ 30 ของทุกเดือน
   customPaymentCycleNote?: string; // ข้อความอธิบายรอบชำระเพิ่มเติม เช่น "ชำระทุกวันสิ้นเดือน", "ชำระทุก 30 วัน"
   minimumMonthlyPayment?: number; // ยอดชำระขั้นต่ำต่อเดือน (บาท)
+  createdByAI?: boolean;
+  sourceType?: "user" | "ai";
+  sourceAiName?: string;
+  sourceAiTokenId?: string;
 }
 
 export interface DebtCategoryOption {
@@ -112,6 +120,10 @@ export interface DebtPayment {
   date: string;
   note?: string;
   createdAt: string;
+  createdByAI?: boolean;
+  sourceType?: "user" | "ai";
+  sourceAiName?: string;
+  sourceAiTokenId?: string;
 }
 
 export interface CategoryInfo {
@@ -299,5 +311,215 @@ export interface UtilityBill {
   walletId?: string; // กระเป๋าเงินที่ใช้จ่าย (ถ้าเลือก)
   paid?: boolean;
   createdAt: string;
+}
+
+export type AITokenPermission =
+  | "read_summary"
+  | "read_transactions"
+  | "write_transactions"
+  | "edit_transactions"
+  | "delete_transactions"
+  | "read_wallets"
+  | "write_wallets"
+  | "read_debts"
+  | "write_debts"
+  | "edit_debts"
+  | "read_goals"
+  | "write_goals"
+  | "read_services"
+  | "write_services"
+  | "read_salary"
+  | "write_salary"
+  | "read_api_catalog"
+  | "use_sandbox";
+
+export interface AITokenPermissionMeta {
+  id: AITokenPermission;
+  label: string;
+  description: string;
+  group: "read" | "write" | "edit" | "delete" | "sandbox";
+  module: string;
+}
+
+export const AI_TOKEN_PERMISSIONS: AITokenPermissionMeta[] = [
+  {
+    id: "read_summary",
+    label: "อ่านสรุปภาพรวม & รายงาน",
+    description: "ดูยอดรายรับ รายจ่าย ยอดคงเหลือ สัดส่วนหมวดหมู่ และสรุปรายเดือน",
+    group: "read",
+    module: "ภาพรวม",
+  },
+  {
+    id: "read_transactions",
+    label: "อ่านประวัติรายการธุรกรรม",
+    description: "ดึงรายการรายรับ รายจ่าย และการโอนเงินทั้งหมด",
+    group: "read",
+    module: "รายการธุรกรรม",
+  },
+  {
+    id: "write_transactions",
+    label: "เพิ่มรายการธุรกรรม",
+    description: "บันทึกรายรับ รายจ่าย หรือโอนเงินใหม่ (ติดป้ายชื่อ AI อัตโนมัติ)",
+    group: "write",
+    module: "รายการธุรกรรม",
+  },
+  {
+    id: "edit_transactions",
+    label: "แก้ไขรายการธุรกรรม",
+    description: "แก้ไขยอดเงิน หมวดหมู่ ร้านค้า วันที่ หมายเหตุ หรือกระเป๋าเงินของรายการเดิม",
+    group: "edit",
+    module: "รายการธุรกรรม",
+  },
+  {
+    id: "delete_transactions",
+    label: "ลบรายการธุรกรรม",
+    description: "ลบรายการธุรกรรมที่ไม่ต้องการ (พร้อมคืนยอดหนี้สินที่เชื่อมอยู่อัตโนมัติ)",
+    group: "delete",
+    module: "รายการธุรกรรม",
+  },
+  {
+    id: "read_wallets",
+    label: "อ่านกระเป๋าเงิน",
+    description: "ดูรายชื่อกระเป๋าเงิน กระปุกออมสิน และยอดคงเหลือแต่ละบัญชี",
+    group: "read",
+    module: "กระเป๋าเงิน",
+  },
+  {
+    id: "write_wallets",
+    label: "จัดการกระเป๋าเงิน (สร้าง/แก้/ลบ)",
+    description: "เพิ่ม แก้ไข ยอดตั้งต้น เป้าหมายกระปุก หรือลบกระเป๋าเงิน",
+    group: "write",
+    module: "กระเป๋าเงิน",
+  },
+  {
+    id: "read_debts",
+    label: "อ่านข้อมูลหนี้สิน",
+    description: "ดูรายการหนี้คงค้าง ดอกเบี้ย กำหนดชำระ และประวัติชำระคืน",
+    group: "read",
+    module: "หนี้สิน",
+  },
+  {
+    id: "write_debts",
+    label: "สร้างหนี้สิน & บันทึกชำระหนี้",
+    description: "เพิ่มสัญญาหนี้ใหม่ และบันทึกการชำระคืนแยกเงินต้น-ดอกเบี้ย",
+    group: "write",
+    module: "หนี้สิน",
+  },
+  {
+    id: "edit_debts",
+    label: "แก้ไข/ลบหนี้ & ประวัติชำระคืน",
+    description: "ปรับปรุงสัญญาหนี้ ลบหนี้ หรือแก้ไข/ลบรายการชำระคืนย้อนหลัง",
+    group: "edit",
+    module: "หนี้สิน",
+  },
+  {
+    id: "read_goals",
+    label: "อ่านเป้าหมายการออม",
+    description: "ดูเป้าหมายการออมเงินประจำเดือนทั้งหมด",
+    group: "read",
+    module: "เป้าหมายการออม",
+  },
+  {
+    id: "write_goals",
+    label: "จัดการเป้าหมายการออม",
+    description: "ตั้ง แก้ไข หรือลบเป้าหมายการออมประจำเดือน",
+    group: "write",
+    module: "เป้าหมายการออม",
+  },
+  {
+    id: "read_services",
+    label: "อ่านบิลและงานบำรุงรักษา",
+    description: "ดูค่าน้ำ ค่าไฟ ประวัติรถ น้ำมัน ซ่อมบำรุง และล้างแอร์",
+    group: "read",
+    module: "น้ำไฟ & บำรุง",
+  },
+  {
+    id: "write_services",
+    label: "จัดการบิลและงานบำรุงรักษา",
+    description: "เพิ่ม แก้ไข หรือลบบิลค่าน้ำ/ไฟ ข้อมูลรถ และประวัติล้างแอร์",
+    group: "write",
+    module: "น้ำไฟ & บำรุง",
+  },
+  {
+    id: "read_salary",
+    label: "อ่านข้อมูลเงินเดือน",
+    description: "ดูตั้งค่าเงินเดือน บันทึกการทำงาน และรายการปรับปรุงรายรับ/หัก",
+    group: "read",
+    module: "เงินเดือน",
+  },
+  {
+    id: "write_salary",
+    label: "บันทึกข้อมูลเงินเดือน & OT",
+    description: "เพิ่ม/แก้ไขรายการปรับปรุงรายรับ-รายหัก และบันทึกการทำงาน (ไม่รวมรหัสผ่าน/ตั้งค่า)",
+    group: "write",
+    module: "เงินเดือน",
+  },
+  {
+    id: "read_api_catalog",
+    label: "อ่านรายการ API (ไม่รวมรหัสผ่าน/ตั้งค่า)",
+    description: "ดูรายการ Endpoint, เมธอด และหมวดหมู่ทั้งหมดที่เปิดใช้งานได้ (ไม่เปิดเผยรหัสผ่าน PIN หรือการตั้งค่า)",
+    group: "read",
+    module: "API & ระบบที่ไม่ใช่ข้อมูลลับ",
+  },
+  {
+    id: "use_sandbox",
+    label: "โหมดทดสอบ (Sandbox)",
+    description: "อ่านและทดลองสร้าง/แก้/ลบรายการในพื้นที่ทดสอบ แยกจากข้อมูลหลัก 100%",
+    group: "sandbox",
+    module: "ทดสอบระบบ",
+  },
+];
+
+export interface ExternalAIToken {
+  id: string;
+  name: string;
+  description?: string;
+  tokenPrefix: string; // Masked preview e.g. "fai_a1b2...f9d2"
+  tokenHash: string; // SHA-256 hex digest
+  tokenEncrypted?: string; // AES-256-GCM ciphertext (base64) encrypted with user PIN (only revealable after PIN check)
+  tokenEncSalt?: string; // Random salt (base64)
+  tokenEncIv?: string; // Random IV (base64)
+  tokenEncTag?: string; // Auth tag (base64)
+  hasEncryptedVault?: boolean; // True when token supports PIN-verified re-view
+  permissions: AITokenPermission[];
+  isActive: boolean;
+  expiresAt?: string; // YYYY-MM-DD (optional)
+  lastUsedAt?: string; // ISO string
+  usageCount?: number;
+  createdAt: string;
+}
+
+export type AIAuditAction = "read" | "create" | "update" | "delete" | "login" | "sandbox";
+
+export interface AIAuditLog {
+  id: string;
+  tokenId: string;
+  tokenName: string;
+  action: AIAuditAction;
+  resource: string;
+  resourceId?: string;
+  method: string; // GET | POST | PUT | DELETE | UI
+  endpoint: string;
+  summary: string;
+  isSandbox?: boolean;
+  beforeData?: Record<string, any> | null;
+  afterData?: Record<string, any> | null;
+  createdAt: string;
+}
+
+export interface AISandboxTransaction {
+  id: string;
+  type: TransactionType;
+  amount: number;
+  category: string;
+  merchantName: string;
+  date: string;
+  time?: string;
+  note?: string;
+  walletLabel?: string;
+  sourceAiName?: string;
+  sourceAiTokenId?: string;
+  createdAt: string;
+  updatedAt?: string;
 }
 

@@ -7,16 +7,17 @@ import AISummaryCard from "./components/AISummaryCard";
 import HistoryList from "./components/HistoryList";
 import WalletManager from "./components/WalletManager";
 import DebtManager from "./components/DebtManager";
-import LoginScreen from "./components/LoginScreen";
+import LoginScreen, { TokenLoginMeta } from "./components/LoginScreen";
 import SettingsScreen from "./components/SettingsScreen";
 import LineSummarySender from "./components/LineSummarySender";
 import MonthlyReport from "./components/MonthlyReport";
 import ServiceAndUtilityManager from "./components/ServiceAndUtilityManager";
 import SalaryCalculatorManager from "./components/SalaryCalculatorManager";
+import AISandboxView from "./components/AISandboxView";
 import { 
   Sparkles, Coins, HelpCircle, ArrowUpRight, Plus, ScanLine, 
   History, PieChart, Landmark, ArrowRightLeft, Settings, LogOut, CheckCircle, Wallet as WalletIcon, ShieldAlert,
-  Keyboard, Monitor, X, FileSpreadsheet, Cloud, Shield, Wrench, Zap, Calculator
+  Keyboard, Monitor, X, FileSpreadsheet, Cloud, Shield, Wrench, Zap, Calculator, RefreshCw, KeyRound, FlaskConical
 } from "lucide-react";
 import { collection, getDocs, doc, setDoc, deleteDoc } from "firebase/firestore";
 import { db } from "./firebase";
@@ -105,6 +106,65 @@ export default function App() {
     return sessionUser || (rememberDevice ? rememberedUser : "");
   });
 
+  // Non-secret metadata for sessions authenticated via Token (raw token is never stored)
+  const [tokenSession, setTokenSession] = useState<TokenLoginMeta | null>(() => {
+    try {
+      const raw = sessionStorage.getItem("auth_token_meta");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as TokenLoginMeta;
+      return parsed && parsed.method === "token" && parsed.tokenName ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const tokenProvenance = tokenSession
+    ? {
+        createdByAI: true,
+        sourceType: "ai" as const,
+        sourceAiName: tokenSession.tokenName,
+        sourceAiTokenId: tokenSession.tokenId,
+      }
+    : {};
+
+  // Non-blocking audit logger for UI mutations performed while signed in via Token
+  const logUiAIAudit = (
+    action: "create" | "update" | "delete",
+    resource: string,
+    summary: string,
+    resourceId?: string,
+    beforeData?: Record<string, any> | null,
+    afterData?: Record<string, any> | null
+  ) => {
+    if (!tokenSession || !currentUser) return;
+    const userDocId = currentUser.toLowerCase().trim();
+    const stripHeavy = (obj?: Record<string, any> | null) => {
+      if (!obj || typeof obj !== "object") return null;
+      const out: Record<string, any> = {};
+      for (const [k, v] of Object.entries(obj)) {
+        if (v === undefined || k === "imageUrl") continue;
+        out[k] = typeof v === "string" && v.length > 300 ? v.slice(0, 300) + "..." : v;
+      }
+      return out;
+    };
+    const logId = `ailog-ui-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setDoc(doc(db, "users", userDocId, "ai_audit_logs", logId), {
+      id: logId,
+      tokenId: tokenSession.tokenId,
+      tokenName: tokenSession.tokenName,
+      action,
+      resource,
+      resourceId: resourceId || "",
+      method: "UI",
+      endpoint: `UI / ${resource}`,
+      summary,
+      isSandbox: false,
+      beforeData: stripHeavy(beforeData),
+      afterData: stripHeavy(afterData),
+      createdAt: new Date().toISOString(),
+    }).catch(() => {});
+  };
+
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     return (localStorage.getItem("app_theme") as "dark" | "light") || "dark";
   });
@@ -133,8 +193,15 @@ export default function App() {
   const [utilityBills, setUtilityBills] = useState<UtilityBill[]>([]);
   const [selectedMonth, setSelectedMonth] = useState<string>("");
   const [activeTab, setActiveTab] = useState<"scan" | "manual">("manual");
-  const [currentPage, setCurrentPage] = useState<"dashboard" | "records" | "wallets" | "settings" | "debts" | "report" | "services" | "salary">("dashboard");
+  const [currentPage, setCurrentPage] = useState<"dashboard" | "records" | "wallets" | "settings" | "debts" | "report" | "services" | "salary" | "sandbox">("dashboard");
   const [walletSubTab, setWalletSubTab] = useState<"wallets" | "debts">("wallets");
+
+  // Strictly block Settings & Report/Token management for AI Token sessions
+  useEffect(() => {
+    if (tokenSession && (currentPage === "settings" || currentPage === "report")) {
+      setCurrentPage("dashboard");
+    }
+  }, [tokenSession, currentPage]);
   
   // Dynamically calculate balances of each wallet
   const walletBalances = useMemo(() => {
@@ -195,6 +262,8 @@ export default function App() {
   }>({ status: "connecting", error: null });
   const [showFirebaseErrorDetail, setShowFirebaseErrorDetail] = useState<boolean>(false);
   const [showShortcutsHelp, setShowShortcutsHelp] = useState<boolean>(false);
+  const [refreshTick, setRefreshTick] = useState<number>(0);
+  const [isRefreshingData, setIsRefreshingData] = useState<boolean>(false);
 
   // Helper to sync batch of transactions to Firestore under user-isolated subcollection
   const syncTransactionsToFirestore = async (txs: Transaction[]) => {
@@ -431,21 +500,21 @@ export default function App() {
         else if (e.key === "2") { e.preventDefault(); setCurrentPage("records"); }
         else if (e.key === "3") { e.preventDefault(); setCurrentPage("wallets"); }
         else if (e.key === "4") { e.preventDefault(); setCurrentPage("debts"); }
-        else if (e.key === "5") { e.preventDefault(); setCurrentPage("settings"); }
+        else if (e.key === "5") { e.preventDefault(); setCurrentPage(tokenSession ? "sandbox" : "settings"); }
         else if (e.key === "?") { e.preventDefault(); setShowShortcutsHelp(prev => !prev); }
       } else {
         if (e.key === "1") { setCurrentPage("dashboard"); }
         else if (e.key === "2") { setCurrentPage("records"); }
         else if (e.key === "3") { setCurrentPage("wallets"); }
         else if (e.key === "4") { setCurrentPage("debts"); }
-        else if (e.key === "5") { setCurrentPage("settings"); }
+        else if (e.key === "5") { setCurrentPage(tokenSession ? "sandbox" : "settings"); }
         else if (e.key === "?" || e.key === "h" || e.key === "H") { setShowShortcutsHelp(prev => !prev); }
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [tokenSession]);
 
   // Load transactions and wallets from Firestore with local storage fallback
   useEffect(() => {
@@ -711,7 +780,19 @@ export default function App() {
       localStorage.setItem(`money_tracker_transactions_${userDocId}`, JSON.stringify([]));
     }
 
-    loadData();
+    loadData().finally(() => setIsRefreshingData(false));
+  }, [isLoggedIn, currentUser, refreshTick]);
+
+  // Re-sync from Firestore whenever user switches back to this browser tab (no polling)
+  useEffect(() => {
+    if (!isLoggedIn || !currentUser) return;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        setRefreshTick((t) => t + 1);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
   }, [isLoggedIn, currentUser]);
 
   // Initialize selectedMonth with the latest transaction month, or current month
@@ -831,6 +912,7 @@ export default function App() {
     const userDocId = currentUser.toLowerCase().trim();
     const newTx: Transaction = {
       ...data,
+      ...tokenProvenance,
       id: "tx-" + Date.now(),
       createdAt: new Date().toISOString(),
     };
@@ -839,6 +921,14 @@ export default function App() {
 
     try {
       await setDoc(doc(db, "users", userDocId, "transactions", newTx.id), cleanObjectForFirestore(newTx));
+      logUiAIAudit(
+        "create",
+        "transactions",
+        `เพิ่มรายการ "${newTx.merchantName || newTx.category}" ฿${Number(newTx.amount).toLocaleString()}`,
+        newTx.id,
+        null,
+        newTx
+      );
     } catch (err) {
       console.error("Error saving transaction to Firestore:", err);
     }
@@ -876,6 +966,7 @@ export default function App() {
             date: newTx.date,
             note: newTx.note || `ชำระหนี้ผ่านรายการบันทึก: ${targetDebt.description || targetDebt.creditorDebtorName}`,
             createdAt: new Date().toISOString(),
+            ...tokenProvenance,
           };
 
           currentPaymentsList = [payment, ...currentPaymentsList];
@@ -925,6 +1016,7 @@ export default function App() {
           date: newTx.date,
           note: newTx.note || `ชำระหนี้ผ่านรายการบันทึก: ${targetDebt.creditorDebtorName}`,
           createdAt: new Date().toISOString(),
+          ...tokenProvenance,
         };
 
         const updatedPayments = [payment, ...debtPayments];
@@ -1026,7 +1118,7 @@ export default function App() {
 
     // Delete old payment records from workingPayments & Firestore
     if (oldPayments.length > 0) {
-      const oldIds = new Set(oldPayments.map((p) => p.id));
+      const oldIds = new Set<string>(oldPayments.map((p) => String(p.id)));
       workingPayments = workingPayments.filter((p) => !oldIds.has(p.id));
       for (const pId of oldIds) {
         try {
@@ -1129,6 +1221,14 @@ export default function App() {
 
     try {
       await setDoc(doc(db, "users", userDocId, "transactions", editingTransaction.id), cleanObjectForFirestore(updatedTx));
+      logUiAIAudit(
+        "update",
+        "transactions",
+        `แก้ไขรายการ "${updatedTx.merchantName || updatedTx.category}" (฿${Number(editingTransaction.amount).toLocaleString()} → ฿${Number(updatedTx.amount).toLocaleString()})`,
+        editingTransaction.id,
+        editingTransaction,
+        updatedTx
+      );
     } catch (err) {
       console.error("Error updating transaction in Firestore:", err);
     }
@@ -1215,7 +1315,7 @@ export default function App() {
 
       // Delete the corresponding DebtPayment records
       if (relatedPayments.length > 0) {
-        const paymentIdsToDelete = new Set(relatedPayments.map((p) => p.id));
+        const paymentIdsToDelete = new Set<string>(relatedPayments.map((p) => String(p.id)));
         const updatedPayments = debtPayments.filter((p) => !paymentIdsToDelete.has(p.id));
         saveDebtPayments(updatedPayments);
         saveDebts(currentDebts);
@@ -1236,6 +1336,14 @@ export default function App() {
 
     try {
       await deleteDoc(doc(db, "users", userDocId, "transactions", id));
+      logUiAIAudit(
+        "delete",
+        "transactions",
+        `ลบรายการ "${txToDelete?.merchantName || txToDelete?.category || id}" ฿${Number(txToDelete?.amount || 0).toLocaleString()}`,
+        id,
+        txToDelete || null,
+        null
+      );
     } catch (err) {
       console.error("Error deleting transaction from Firestore:", err);
     }
@@ -1348,27 +1456,33 @@ export default function App() {
     if (!currentUser) return;
     const userDocId = currentUser.toLowerCase().trim();
     
-    const updatedDebts = [debt, ...debts];
+    const debtToSave: Debt = {
+      ...debt,
+      ...tokenProvenance,
+    };
+
+    const updatedDebts = [debtToSave, ...debts];
     saveDebts(updatedDebts);
     try {
-      await setDoc(doc(db, "users", userDocId, "debts", debt.id), cleanObjectForFirestore(debt));
+      await setDoc(doc(db, "users", userDocId, "debts", debtToSave.id), cleanObjectForFirestore(debtToSave));
     } catch (err) {
       console.error("Error saving debt to Firestore:", err);
     }
 
     if (initialWalletId) {
-      const isBorrowed = debt.type === "borrowed";
+      const isBorrowed = debtToSave.type === "borrowed";
       const newTx: Transaction = {
         id: "tx-debt-" + Date.now(),
         type: isBorrowed ? "income" : "expense",
-        amount: debt.amount,
+        amount: debtToSave.amount,
         category: isBorrowed ? "หนี้สิน (กู้ยืมมา)" : "หนี้สิน (ให้กู้ยืม)",
-        merchantName: isBorrowed ? `กู้ยืมเงินจาก ${debt.creditorDebtorName}` : `ให้คุณ ${debt.creditorDebtorName} กู้ยืมเงิน`,
-        date: debt.createdAt.split("T")[0],
+        merchantName: isBorrowed ? `กู้ยืมเงินจาก ${debtToSave.creditorDebtorName}` : `ให้คุณ ${debtToSave.creditorDebtorName} กู้ยืมเงิน`,
+        date: debtToSave.createdAt.split("T")[0],
         time: new Date().toTimeString().slice(0, 5),
-        note: debt.description || `รายการหนี้อัตโนมัติ: ${debt.creditorDebtorName}`,
+        note: debtToSave.description || `รายการหนี้อัตโนมัติ: ${debtToSave.creditorDebtorName}`,
         walletId: initialWalletId,
         createdAt: new Date().toISOString(),
+        ...tokenProvenance,
       };
       
       const updatedTxList = [newTx, ...transactions];
@@ -1385,10 +1499,15 @@ export default function App() {
     if (!currentUser) return;
     const userDocId = currentUser.toLowerCase().trim();
 
-    const updatedPayments = [payment, ...debtPayments];
+    const paymentToSave: DebtPayment = {
+      ...payment,
+      ...tokenProvenance,
+    };
+
+    const updatedPayments = [paymentToSave, ...debtPayments];
     saveDebtPayments(updatedPayments);
     try {
-      await setDoc(doc(db, "users", userDocId, "debt_payments", payment.id), cleanObjectForFirestore(payment));
+      await setDoc(doc(db, "users", userDocId, "debt_payments", paymentToSave.id), cleanObjectForFirestore(paymentToSave));
     } catch (err) {
       console.error("Error saving debt payment to Firestore:", err);
     }
@@ -1430,14 +1549,15 @@ export default function App() {
         time: new Date().toTimeString().slice(0, 5),
         note: noteDetails,
         walletId: payment.walletId,
-        debtId: payment.debtId,
-        debtPaymentId: payment.id,
+        debtId: paymentToSave.debtId,
+        debtPaymentId: paymentToSave.id,
         createdAt: new Date().toISOString(),
+        ...tokenProvenance,
       };
 
       // Also update payment record in state and Firestore with transactionId
       const paymentWithTxId: DebtPayment = {
-        ...payment,
+        ...paymentToSave,
         transactionId: newTx.id,
       };
       const finalPaymentsList = debtPayments.map(p => p.id === payment.id ? paymentWithTxId : p);
@@ -1522,6 +1642,7 @@ export default function App() {
     saveDebts(updatedDebts);
     try {
       await deleteDoc(doc(db, "users", userDocId, "debts", debtId));
+      logUiAIAudit("delete", "debts", `ลบสัญญาหนี้ ${debtId}`, debtId, debts.find((d) => d.id === debtId) || null, null);
     } catch (err) {
       console.error("Error deleting debt from Firestore:", err);
     }
@@ -1541,11 +1662,20 @@ export default function App() {
   const handleUpdateDebt = async (updatedDebt: Debt) => {
     if (!currentUser) return;
     const userDocId = currentUser.toLowerCase().trim();
+    const prevDebt = debts.find((d) => d.id === updatedDebt.id) || null;
 
     const updatedDebts = debts.map((d) => (d.id === updatedDebt.id ? updatedDebt : d));
     saveDebts(updatedDebts);
     try {
       await setDoc(doc(db, "users", userDocId, "debts", updatedDebt.id), cleanObjectForFirestore(updatedDebt));
+      logUiAIAudit(
+        "update",
+        "debts",
+        `แก้ไขสัญญาหนี้ "${updatedDebt.creditorDebtorName}"`,
+        updatedDebt.id,
+        prevDebt,
+        updatedDebt
+      );
     } catch (err) {
       console.error("Error updating debt in Firestore:", err);
     }
@@ -1630,11 +1760,18 @@ export default function App() {
     }
   };
 
-  const handleLoginSuccess = (username: string, rememberDevice?: boolean) => {
+  const handleLoginSuccess = (username: string, rememberDevice?: boolean, tokenMeta?: TokenLoginMeta) => {
     setCurrentUser(username);
     sessionStorage.setItem("current_user", username);
     setIsLoggedIn(true);
     sessionStorage.setItem("is_logged_in", "true");
+    if (tokenMeta) {
+      setTokenSession(tokenMeta);
+      sessionStorage.setItem("auth_token_meta", JSON.stringify(tokenMeta));
+    } else {
+      setTokenSession(null);
+      sessionStorage.removeItem("auth_token_meta");
+    }
     if (rememberDevice) {
       localStorage.setItem("remember_device", "true");
       localStorage.setItem("remembered_user", username);
@@ -1647,8 +1784,10 @@ export default function App() {
   const handleLogout = () => {
     setIsLoggedIn(false);
     setCurrentUser("");
+    setTokenSession(null);
     sessionStorage.removeItem("is_logged_in");
     sessionStorage.removeItem("current_user");
+    sessionStorage.removeItem("auth_token_meta");
     localStorage.removeItem("remember_device");
     localStorage.removeItem("remembered_user");
     setTransactions([]);
@@ -1742,21 +1881,44 @@ export default function App() {
               <WalletIcon className="w-3.5 h-3.5" />
               <span>กระเป๋าเงิน & หนี้สิน</span>
             </button>
-            <button
-              onClick={() => setCurrentPage("settings")}
-              className={`py-1 px-2.5 lg:px-3 rounded-lg text-[11px] lg:text-xs font-bold transition-all flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer ${
-                currentPage === "settings" || currentPage === "report"
-                  ? "bg-indigo-600 text-white shadow-sm border border-white/10"
-                  : "text-slate-400 hover:text-white hover:bg-white/5"
-              }`}
-            >
-              <Settings className="w-3.5 h-3.5" />
-              <span>ตั้งค่า & สรุปบัญชี</span>
-            </button>
+            {tokenSession ? (
+              <button
+                onClick={() => setCurrentPage("sandbox")}
+                className={`py-1 px-2.5 lg:px-3 rounded-lg text-[11px] lg:text-xs font-bold transition-all flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer ${
+                  currentPage === "sandbox"
+                    ? "bg-amber-600 text-white shadow-sm border border-white/10"
+                    : "text-amber-300/80 hover:text-amber-200 hover:bg-amber-500/10"
+                }`}
+              >
+                <FlaskConical className="w-3.5 h-3.5" />
+                <span>ทดสอบ AI</span>
+              </button>
+            ) : (
+              <button
+                onClick={() => setCurrentPage("settings")}
+                className={`py-1 px-2.5 lg:px-3 rounded-lg text-[11px] lg:text-xs font-bold transition-all flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer ${
+                  currentPage === "settings" || currentPage === "report"
+                    ? "bg-indigo-600 text-white shadow-sm border border-white/10"
+                    : "text-slate-400 hover:text-white hover:bg-white/5"
+                }`}
+              >
+                <Settings className="w-3.5 h-3.5" />
+                <span>ตั้งค่า & สรุปบัญชี</span>
+              </button>
+            )}
           </nav>
 
           {/* Right Section: Compact Status Icons & Logout */}
           <div className="flex items-center gap-2">
+            {tokenSession && (
+              <div
+                className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-[11px] font-bold cursor-help max-w-[140px] sm:max-w-[190px]"
+                title={`เข้าสู่ระบบด้วย Token: ${tokenSession.tokenName} (${tokenSession.permissions.length} สิทธิ์)${tokenSession.expiresAt ? ` • หมดอายุ ${tokenSession.expiresAt}` : ""}`}
+              >
+                <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate hidden sm:inline">{tokenSession.tokenName}</span>
+              </div>
+            )}
             {firebaseStatus.status === "connected" ? (
               <div 
                 className="flex items-center justify-center w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 cursor-help transition-all hover:bg-emerald-500/20"
@@ -1853,15 +2015,27 @@ export default function App() {
             <WalletIcon className={`w-4 h-4 ${currentPage === "wallets" || currentPage === "debts" ? "scale-110 text-indigo-400 filter drop-shadow-[0_0_8px_rgba(99,102,241,0.5)]" : ""}`} />
             <span className="text-[9px] leading-none">กระเป๋า/หนี้</span>
           </button>
-          <button
-            onClick={() => setCurrentPage("settings")}
-            className={`flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
-              currentPage === "settings" || currentPage === "report" ? "text-indigo-400 font-extrabold" : "text-slate-400 hover:text-white"
-            }`}
-          >
-            <Settings className={`w-4 h-4 ${currentPage === "settings" || currentPage === "report" ? "scale-110 text-indigo-400 filter drop-shadow-[0_0_8px_rgba(99,102,241,0.5)]" : ""}`} />
-            <span className="text-[9px] leading-none">ตั้งค่า & สรุป</span>
-          </button>
+          {tokenSession ? (
+            <button
+              onClick={() => setCurrentPage("sandbox")}
+              className={`flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                currentPage === "sandbox" ? "text-amber-400 font-extrabold" : "text-amber-300/80 hover:text-white"
+              }`}
+            >
+              <FlaskConical className={`w-4 h-4 ${currentPage === "sandbox" ? "scale-110 text-amber-400" : ""}`} />
+              <span className="text-[9px] leading-none">ทดสอบ AI</span>
+            </button>
+          ) : (
+            <button
+              onClick={() => setCurrentPage("settings")}
+              className={`flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                currentPage === "settings" || currentPage === "report" ? "text-indigo-400 font-extrabold" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <Settings className={`w-4 h-4 ${currentPage === "settings" || currentPage === "report" ? "scale-110 text-indigo-400 filter drop-shadow-[0_0_8px_rgba(99,102,241,0.5)]" : ""}`} />
+              <span className="text-[9px] leading-none">ตั้งค่า & สรุป</span>
+            </button>
+          )}
         </div>
       </nav>
 
@@ -1990,6 +2164,17 @@ export default function App() {
                     <p className="text-[10px] text-slate-400 mt-0.5">ค้นหา กรอง และจัดการแก้ไขข้อมูลธุรกรรมต่าง ๆ ในเดือนที่เลือก</p>
                   </div>
                   <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsRefreshingData(true);
+                        setRefreshTick((t) => t + 1);
+                      }}
+                      className="p-1.5 border border-white/10 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 hover:text-cyan-300 transition-colors cursor-pointer"
+                      title="รีเฟรชรายการล่าสุดจากคลาวด์ (รวมรายการที่ AI บันทึก)"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingData ? "animate-spin" : ""}`} />
+                    </button>
                     <select
                       value={selectedMonth}
                       onChange={(e) => setSelectedMonth(e.target.value)}
@@ -2085,8 +2270,8 @@ export default function App() {
           </div>
         )}
 
-        {/* VIEW 4: Core System Settings & Report Summary */}
-        {(currentPage === "settings" || currentPage === "report") && (
+        {/* VIEW 4: Core System Settings & Report Summary (strictly hidden for AI Token sessions) */}
+        {!tokenSession && (currentPage === "settings" || currentPage === "report") && (
           <div className="animate-fade-in">
             <SettingsScreen
               currentUser={currentUser}
@@ -2105,6 +2290,16 @@ export default function App() {
               setTheme={setTheme}
               accentColor={accentColor}
               setAccentColor={setAccentColor}
+            />
+          </div>
+        )}
+
+        {/* VIEW 5: Isolated AI Sandbox Test Page */}
+        {currentPage === "sandbox" && (
+          <div className="animate-fade-in">
+            <AISandboxView
+              currentUser={currentUser}
+              tokenSession={tokenSession}
             />
           </div>
         )}

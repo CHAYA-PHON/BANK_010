@@ -237,8 +237,9 @@ ${changeLine}
           : "";
         const details = tx.merchantName ? ` (${tx.merchantName})` : "";
         const note = tx.note ? ` - โน้ต: ${tx.note}` : "";
+        const aiTag = tx.createdByAI && tx.sourceAiName ? ` [🤖 โดย AI: ${tx.sourceAiName}]` : "";
         
-        text += `${idx + 1}) ${typeSign} ฿${tx.amount.toLocaleString()} | ${tx.category}${details} [ผ่าน ${walletName}${toWalletName}]${note}\n`;
+        text += `${idx + 1}) ${typeSign} ฿${tx.amount.toLocaleString()} | ${tx.category}${details} [ผ่าน ${walletName}${toWalletName}]${note}${aiTag}\n`;
       });
     }
 
