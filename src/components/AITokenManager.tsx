@@ -377,7 +377,8 @@ export default function AITokenManager({ currentUser }: AITokenManagerProps) {
             if (contentType.includes("text/html") || rawText.trim().startsWith("<!")) {
               errMsg = `สร้าง Token ไม่สำเร็จ: เซิร์ฟเวอร์ส่งหน้า HTML แทน JSON (HTTP ${res.status} ที่ ${endpoint}) — กรุณาตรวจสอบว่า deploy/publish เวอร์ชันล่าสุดแล้ว`;
             } else {
-              errMsg = `สร้าง Token ไม่สำเร็จ: HTTP ${res.status} (${endpoint})`;
+              const snippet = rawText.replace(/\s+/g, " ").trim().slice(0, 160);
+              errMsg = `สร้าง Token ไม่สำเร็จ: HTTP ${res.status} (${endpoint})${snippet ? ` — ${snippet}` : ""}`;
             }
           }
           showTempStatus("error", errMsg);
@@ -527,7 +528,8 @@ export default function AITokenManager({ currentUser }: AITokenManagerProps) {
           if (contentType.includes("text/html") || rawText.trim().startsWith("<!")) {
             errMsg = `ไม่สามารถเปิดดู Token ได้: เซิร์ฟเวอร์ส่งหน้า HTML แทน JSON (HTTP ${res.status} ที่ ${endpoint})`;
           } else {
-            errMsg = `ไม่สามารถเปิดดู Token ได้: HTTP ${res.status} (${endpoint})`;
+            const snippet = rawText.replace(/\s+/g, " ").trim().slice(0, 160);
+            errMsg = `ไม่สามารถเปิดดู Token ได้: HTTP ${res.status} (${endpoint})${snippet ? ` — ${snippet}` : ""}`;
           }
         }
         setRevealError(errMsg);

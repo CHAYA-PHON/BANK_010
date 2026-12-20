@@ -247,7 +247,8 @@ export default function LoginScreen({ onLoginSuccess, theme = "dark" }: LoginScr
           if (contentType.includes("text/html") || rawText.trim().startsWith("<!")) {
             errMsg = `ไม่สามารถตรวจสอบ Token ได้: เซิร์ฟเวอร์ส่งหน้า HTML แทน JSON (HTTP ${res.status} ที่ ${endpoint}) — กรุณาตรวจสอบว่า deploy/publish เวอร์ชันล่าสุดแล้ว`;
           } else {
-            errMsg = `ไม่สามารถตรวจสอบ Token ได้: HTTP ${res.status} (${endpoint})`;
+            const snippet = rawText.replace(/\s+/g, " ").trim().slice(0, 160);
+            errMsg = `ไม่สามารถตรวจสอบ Token ได้: HTTP ${res.status} (${endpoint})${snippet ? ` — ${snippet}` : ""}`;
           }
         }
         setErrorMessage(errMsg);
