@@ -7,6 +7,7 @@ import { initializeApp, getApps } from "firebase/app";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, increment } from "firebase/firestore";
 import https from "https";
 import crypto from "crypto";
+import { fileURLToPath } from "url";
 
 dotenv.config();
 
@@ -1437,6 +1438,13 @@ function loadServerFirebaseConfig(): any {
     path.join(process.cwd(), "firebase-applet-config.json"),
     path.resolve(process.cwd(), "..", "firebase-applet-config.json"),
   ];
+  try {
+    const thisDir = path.dirname(fileURLToPath(import.meta.url));
+    candidates.push(path.join(thisDir, "firebase-applet-config.json"));
+    candidates.push(path.resolve(thisDir, "..", "firebase-applet-config.json"));
+  } catch {
+    // Fallback to cwd paths only
+  }
   for (const configPath of candidates) {
     try {
       if (fs.existsSync(configPath)) {

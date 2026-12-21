@@ -304,7 +304,7 @@ export default function AISandboxView({
           }`}
         >
           <Terminal className="w-3.5 h-3.5" />
-          <span>ทดสอบ API ในเบราว์เซอร์</span>
+          <span>ทดสอบ API &amp; เอกสาร API</span>
         </button>
       </div>
 
@@ -333,7 +333,15 @@ export default function AISandboxView({
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setViewMode("api")}
+            className="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Terminal className="w-3.5 h-3.5" />
+            <span>เปิดหน้าทดสอบ API</span>
+          </button>
           <button
             type="button"
             onClick={loadItems}

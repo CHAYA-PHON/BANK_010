@@ -1,7 +1,8 @@
 {
+  "buildCommand": "npm run build",
   "functions": {
     "api/index.ts": {
-      "includeFiles": "firebase-applet-config.json"
+      "includeFiles": "{firebase-applet-config.json,api/_server.mjs}"
     }
   },
   "rewrites": [

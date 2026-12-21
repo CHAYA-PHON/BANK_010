@@ -11,6 +11,7 @@ import {
   Trash2,
   Loader2,
   RotateCcw,
+  BookOpen,
 } from "lucide-react";
 import { getApiUrl } from "../lib/api";
 
@@ -209,6 +210,25 @@ const API_PRESETS: ApiPreset[] = [
   },
 ];
 
+const API_DOCS_ROWS: Array<{
+  method: string;
+  sampleMethod: HttpMethod;
+  path: string;
+  permission: string;
+  description: string;
+}> = [
+  { method: "GET", sampleMethod: "GET", path: "/api/external/me", permission: "ทุก Token", description: "ตรวจสอบตัวตนและสิทธิ์ของ Token" },
+  { method: "GET", sampleMethod: "GET", path: "/api/external/catalog", permission: "read_api_catalog", description: "อ่านรายการ API & หมวดหมู่ทั้งหมด (ไม่รวมรหัสผ่าน/PIN/ตั้งค่า)" },
+  { method: "GET", sampleMethod: "GET", path: "/api/external/summary?month=YYYY-MM", permission: "read_summary", description: "สรุปรายรับ รายจ่าย คงเหลือ และสัดส่วนหมวดหมู่" },
+  { method: "GET/POST/PUT/DELETE", sampleMethod: "GET", path: "/api/external/transactions", permission: "*_transactions", description: "อ่าน เพิ่ม แก้ไข ลบรายการ (PUT/DELETE ต่อท้าย /:txId)" },
+  { method: "GET/POST/PUT/DELETE", sampleMethod: "GET", path: "/api/external/wallets", permission: "read/write_wallets", description: "ดู/สร้าง/แก้/ลบกระเป๋าเงินและกระปุกออมสิน" },
+  { method: "GET/POST/PUT/DELETE", sampleMethod: "GET", path: "/api/external/debts", permission: "read/write/edit_debts", description: "ดู/สร้าง/แก้/ลบหนี้สินและประวัติชำระคืน (/:debtId/payments)" },
+  { method: "GET/POST/PUT/DELETE", sampleMethod: "GET", path: "/api/external/goals", permission: "read/write_goals", description: "ดู/ตั้ง/แก้ไข/ลบเป้าหมายการออมประจำเดือน" },
+  { method: "GET/POST/PUT/DELETE", sampleMethod: "GET", path: "/api/external/services", permission: "read/write_services", description: "บิลน้ำ/ไฟ รถ และล้างแอร์ (/:serviceType เช่น utility | vehicle | ac)" },
+  { method: "GET/POST/DELETE", sampleMethod: "GET", path: "/api/external/salary", permission: "read/write_salary", description: "ดู/บันทึก OT รายวัน (/daily-logs) และรายการปรับปรุง (/adjustments)" },
+  { method: "GET/POST/PUT/DELETE", sampleMethod: "GET", path: "/api/external/sandbox", permission: "use_sandbox", description: "พื้นที่ทดสอบแยกจากข้อมูลหลัก 100% (/transactions, /reset)" },
+];
+
 interface ApiResponseState {
   ok: boolean;
   status: number;
@@ -232,6 +252,32 @@ export default function AIApiTester() {
   const [validationError, setValidationError] = useState("");
   const [response, setResponse] = useState<ApiResponseState | null>(null);
   const [copiedResponse, setCopiedResponse] = useState(false);
+  const [copiedDocs, setCopiedDocs] = useState(false);
+
+  const apiBaseOrigin =
+    typeof window !== "undefined" ? window.location.origin : "";
+
+  const handleCopyApiDocs = async () => {
+    const markdown = [
+      `# External AI API Reference`,
+      `Base URL: ${apiBaseOrigin}`,
+      `Auth Header: X-AI-Token: fai_... หรือ Authorization: Bearer fai_...`,
+      `Fallback (เมื่อแนบ Header ไม่ได้): JSON body { "token": "fai_..." } หรือ ?token=fai_...`,
+      ``,
+      `| Method | Endpoint | Permission | Description |`,
+      `| --- | --- | --- | --- |`,
+      ...API_DOCS_ROWS.map((r) => `| ${r.method} | ${r.path} | ${r.permission} | ${r.description} |`),
+      ``,
+      `หมายเหตุ: Token ไม่สามารถเข้าถึงการตั้งค่าแอป รหัสผ่าน PIN หรือหน้าจัดการ Token ได้`,
+    ].join("\n");
+    try {
+      await navigator.clipboard.writeText(markdown);
+      setCopiedDocs(true);
+      setTimeout(() => setCopiedDocs(false), 2000);
+    } catch {
+      // Ignore clipboard error
+    }
+  };
 
   const groupedPresets = useMemo(() => {
     const groups: Record<string, ApiPreset[]> = {};
@@ -640,6 +686,85 @@ export default function AIApiTester() {
           </pre>
         </div>
       )}
+
+      {/* Read-only API Reference Table (visible to both Token sessions and Owner) */}
+      <div className="space-y-2.5 pt-4 border-t border-white/10">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BookOpen className="w-4 h-4 text-cyan-400" />
+            <h4 className="text-xs font-extrabold text-white">
+              เอกสาร API ที่เปิดให้ AI ใช้งาน (/api/external/*)
+            </h4>
+          </div>
+          <button
+            type="button"
+            onClick={handleCopyApiDocs}
+            className="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+          >
+            {copiedDocs ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+            <span>{copiedDocs ? "คัดลอกเอกสารแล้ว" : "คัดลอกเอกสาร API (Markdown)"}</span>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span className="text-slate-300">
+            Base URL: <code className="text-cyan-400 font-mono select-all">{apiBaseOrigin}</code>
+          </span>
+          <span className="text-slate-400">
+            Header: <code className="text-emerald-300 font-mono">X-AI-Token</code> หรือ{" "}
+            <code className="text-emerald-300 font-mono">Authorization: Bearer fai_...</code>
+          </span>
+        </div>
+
+        <div className="overflow-x-auto border border-white/10 rounded-xl">
+          <table className="w-full text-left border-collapse text-[11px]">
+            <thead>
+              <tr className="bg-white/5 text-slate-300 border-b border-white/10">
+                <th className="py-2 px-3">Method</th>
+                <th className="py-2 px-3">Endpoint</th>
+                <th className="py-2 px-3">สิทธิ์ที่ต้องมี</th>
+                <th className="py-2 px-3">หน้าที่</th>
+                <th className="py-2 px-3 text-right">ทดลอง</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/5 text-slate-300">
+              {API_DOCS_ROWS.map((row) => (
+                <tr key={row.path} className="hover:bg-white/[0.03]">
+                  <td className="py-1.5 px-3 font-mono text-cyan-400 font-bold whitespace-nowrap">
+                    {row.method}
+                  </td>
+                  <td className="py-1.5 px-3 font-mono text-white whitespace-nowrap">{row.path}</td>
+                  <td className="py-1.5 px-3 font-mono text-emerald-300 whitespace-nowrap">{row.permission}</td>
+                  <td className="py-1.5 px-3 text-slate-300">{row.description}</td>
+                  <td className="py-1.5 px-3 text-right whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMethod(row.sampleMethod);
+                        setPath(row.path);
+                        setValidationError("");
+                        if (row.sampleMethod === "GET" || row.sampleMethod === "DELETE") {
+                          setBodyText("");
+                        }
+                      }}
+                      className="px-2 py-0.5 rounded-md bg-white/5 hover:bg-emerald-500/20 border border-white/10 hover:border-emerald-500/30 text-[10px] font-bold text-slate-300 hover:text-emerald-300 cursor-pointer"
+                    >
+                      ใช้ค่านี้
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <p className="text-[10px] text-slate-400 leading-relaxed">
+          หมายเหตุ: AI Token ไม่สามารถเข้าถึงการตั้งค่าแอป รหัสผ่าน PIN หรือหน้าจัดการ Token ได้ทุกกรณี •
+          หากเครื่องมือแนบ Header ไม่ได้ รองรับ{" "}
+          <code className="font-mono text-emerald-300">{"{\"token\":\"fai_...\"}"}</code> ใน JSON body หรือ{" "}
+          <code className="font-mono text-emerald-300">?token=fai_...</code> บน <code className="font-mono">/api/external/*</code>
+        </p>
+      </div>
     </div>
   );
 }
