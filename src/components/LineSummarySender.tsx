@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Transaction, Wallet, Debt } from "../types";
+import { formatActorText } from "../lib/provenance";
 import { 
   Bell, Send, Check, Loader2, AlertCircle, Calendar, Sparkles, 
   Lock, Settings, ShieldAlert, MessageSquare, Info, AlertTriangle, Users, User
@@ -237,9 +238,9 @@ ${changeLine}
           : "";
         const details = tx.merchantName ? ` (${tx.merchantName})` : "";
         const note = tx.note ? ` - โน้ต: ${tx.note}` : "";
-        const aiTag = tx.createdByAI && tx.sourceAiName ? ` [🤖 โดย AI: ${tx.sourceAiName}]` : "";
+        const actorTag = ` [โดย ${formatActorText(tx, currentUser)}]`;
         
-        text += `${idx + 1}) ${typeSign} ฿${tx.amount.toLocaleString()} | ${tx.category}${details} [ผ่าน ${walletName}${toWalletName}]${note}${aiTag}\n`;
+        text += `${idx + 1}) ${typeSign} ฿${tx.amount.toLocaleString()} | ${tx.category}${details} [ผ่าน ${walletName}${toWalletName}]${note}${actorTag}\n`;
       });
     }
 

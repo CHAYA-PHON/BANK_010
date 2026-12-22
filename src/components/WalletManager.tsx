@@ -1,6 +1,7 @@
 import { useState, useEffect, FormEvent } from "react";
 import { Wallet, Transaction } from "../types";
 import ConfirmDialog from "./ConfirmDialog";
+import ActorBadge from "./ActorBadge";
 import { 
   Plus, Edit, Trash2, Landmark, Wallet as WalletIcon, CreditCard, 
   HelpCircle, ArrowRightLeft, X, Check, ArrowRight, TrendingUp, Sparkles, Coins,
@@ -18,6 +19,7 @@ interface WalletManagerProps {
   onDeleteTransaction?: (id: string) => void;
   onReorderWallets?: (wallets: Wallet[]) => void;
   theme?: string;
+  currentUser?: string;
 }
 
 const WALLET_COLORS = [
@@ -232,6 +234,7 @@ export default function WalletManager({
   onDeleteTransaction,
   onReorderWallets,
   theme = "dark",
+  currentUser,
 }: WalletManagerProps) {
   // Selected wallet for showing cash flow (inflow/outflow)
   const [selectedWalletFlowId, setSelectedWalletFlowId] = useState<string | null>(null);
@@ -1383,17 +1386,14 @@ export default function WalletManager({
                               <span>📅 {tx.date}</span>
                               {tx.time && <span>⏰ {tx.time}</span>}
                               {tx.note && <span className="italic text-slate-500">({tx.note})</span>}
-                              {tx.createdByAI && tx.sourceAiName && (
-                                <span
-                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-bold border ${
-                                    theme === "light"
-                                      ? "bg-cyan-50 text-cyan-700 border-cyan-200"
-                                      : "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
-                                  }`}
-                                >
-                                  🤖 จาก {tx.sourceAiName}
-                                </span>
-                              )}
+                            </div>
+                            <div className="mt-1">
+                              <ActorBadge
+                                record={tx}
+                                fallbackUserName={currentUser}
+                                variant={theme === "light" ? "light" : "dark"}
+                                size="sm"
+                              />
                             </div>
                           </div>
                         </div>

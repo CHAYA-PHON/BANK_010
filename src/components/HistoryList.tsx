@@ -2,19 +2,23 @@ import { useState } from "react";
 import { CATEGORIES, DEFAULT_CATEGORY_INFO, Transaction, TransactionType, Wallet } from "../types";
 import CategoryIcon from "./CategoryIcon";
 import ConfirmDialog from "./ConfirmDialog";
-import { Search, Filter, Calendar, Trash2, ArrowUpDown, ImageIcon, X, Edit, Eye, ArrowRight, Bot } from "lucide-react";
+import ActorBadge from "./ActorBadge";
+import { resolveActorInfo } from "../lib/provenance";
+import { Search, Filter, Calendar, Trash2, ArrowUpDown, ImageIcon, X, Edit, Eye, ArrowRight } from "lucide-react";
 
 interface HistoryListProps {
   transactions: Transaction[];
   onDelete: (id: string) => void;
   onEdit: (tx: Transaction) => void;
   wallets: Wallet[];
+  currentUser?: string;
 }
 
-export default function HistoryList({ transactions, onDelete, onEdit, wallets }: HistoryListProps) {
+export default function HistoryList({ transactions, onDelete, onEdit, wallets, currentUser }: HistoryListProps) {
   const [search, setSearch] = useState("");
   const [filterType, setFilterType] = useState<"all" | TransactionType>("all");
   const [filterCategory, setFilterCategory] = useState<string>("all");
+  const [filterActor, setFilterActor] = useState<"all" | "user" | "ai">("all");
   const [sortBy, setSortBy] = useState<"date-desc" | "date-asc" | "amount-desc" | "amount-asc">("date-desc");
   const [viewImageUrl, setViewImageUrl] = useState<string | null>(null);
   const [pendingDeleteTx, setPendingDeleteTx] = useState<Transaction | null>(null);
@@ -40,11 +44,13 @@ export default function HistoryList({ transactions, onDelete, onEdit, wallets }:
     .filter((tx) => {
       // Search match
       const searchLower = search.toLowerCase();
+      const actorInfo = resolveActorInfo(tx, currentUser);
       const matchSearch =
         tx.merchantName.toLowerCase().includes(searchLower) ||
         (tx.note && tx.note.toLowerCase().includes(searchLower)) ||
         tx.category.toLowerCase().includes(searchLower) ||
-        (tx.sourceAiName && tx.sourceAiName.toLowerCase().includes(searchLower));
+        actorInfo.name.toLowerCase().includes(searchLower) ||
+        (actorInfo.updatedByName && actorInfo.updatedByName.toLowerCase().includes(searchLower));
 
       // Type match
       const matchType = filterType === "all" || tx.type === filterType;
@@ -52,7 +58,10 @@ export default function HistoryList({ transactions, onDelete, onEdit, wallets }:
       // Category match
       const matchCategory = filterCategory === "all" || tx.category === filterCategory;
 
-      return matchSearch && matchType && matchCategory;
+      // Actor match
+      const matchActor = filterActor === "all" || actorInfo.role === filterActor;
+
+      return matchSearch && matchType && matchCategory && matchActor;
     })
     .sort((a, b) => {
       if (sortBy === "date-desc") {
@@ -128,28 +137,44 @@ export default function HistoryList({ transactions, onDelete, onEdit, wallets }:
           </div>
         </div>
 
-        {/* Sort & Quick Reset row */}
-        <div className="flex justify-between items-center bg-white/5 border border-white/5 p-2 rounded-xl text-xs text-slate-400">
-          <div className="flex items-center gap-1.5">
-            <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
-            <span>จัดเรียงตาม:</span>
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
-              className="bg-transparent border-none font-bold text-slate-300 focus:outline-hidden cursor-pointer"
-            >
-              <option value="date-desc" className="bg-[#1e293b] text-white">วันที่: ล่าสุดก่อน</option>
-              <option value="date-asc" className="bg-[#1e293b] text-white">วันที่: เก่าสุดก่อน</option>
-              <option value="amount-desc" className="bg-[#1e293b] text-white">จำนวนเงิน: สูง - ต่ำ</option>
-              <option value="amount-asc" className="bg-[#1e293b] text-white">จำนวนเงิน: ต่ำ - สูง</option>
-            </select>
+        {/* Sort, Actor filter & Quick Reset row */}
+        <div className="flex flex-wrap justify-between items-center gap-2 bg-white/5 border border-white/5 p-2 rounded-xl text-xs text-slate-400">
+          <div className="flex items-center gap-3 flex-wrap">
+            <div className="flex items-center gap-1.5">
+              <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
+              <span>จัดเรียงตาม:</span>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as any)}
+                className="bg-transparent border-none font-bold text-slate-300 focus:outline-hidden cursor-pointer"
+              >
+                <option value="date-desc" className="bg-[#1e293b] text-white">วันที่: ล่าสุดก่อน</option>
+                <option value="date-asc" className="bg-[#1e293b] text-white">วันที่: เก่าสุดก่อน</option>
+                <option value="amount-desc" className="bg-[#1e293b] text-white">จำนวนเงิน: สูง - ต่ำ</option>
+                <option value="amount-asc" className="bg-[#1e293b] text-white">จำนวนเงิน: ต่ำ - สูง</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Filter className="w-3 h-3 text-slate-400" />
+              <span>ผู้ลง:</span>
+              <select
+                value={filterActor}
+                onChange={(e) => setFilterActor(e.target.value as any)}
+                className="bg-transparent border-none font-bold text-slate-300 focus:outline-hidden cursor-pointer"
+              >
+                <option value="all" className="bg-[#1e293b] text-white">ทั้งหมด</option>
+                <option value="user" className="bg-[#1e293b] text-white">ผู้ใช้</option>
+                <option value="ai" className="bg-[#1e293b] text-white">AI</option>
+              </select>
+            </div>
           </div>
-          {(search || filterType !== "all" || filterCategory !== "all") && (
+          {(search || filterType !== "all" || filterCategory !== "all" || filterActor !== "all") && (
             <button
               onClick={() => {
                 setSearch("");
                 setFilterType("all");
                 setFilterCategory("all");
+                setFilterActor("all");
               }}
               className="text-[10px] text-indigo-400 font-bold hover:underline cursor-pointer"
             >
@@ -224,16 +249,9 @@ export default function HistoryList({ transactions, onDelete, onEdit, wallets }:
                       ) : null}
 
                       {tx.note && <span className="truncate max-w-[120px] sm:max-w-xs text-slate-400 italic">| {tx.note}</span>}
-
-                      {tx.createdByAI && tx.sourceAiName && (
-                        <span
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-bold text-[10px]"
-                          title={`บันทึกโดย AI ภายนอก: ${tx.sourceAiName}`}
-                        >
-                          <Bot className="w-2.5 h-2.5" />
-                          <span>จาก {tx.sourceAiName}</span>
-                        </span>
-                      )}
+                    </div>
+                    <div className="mt-1.5">
+                      <ActorBadge record={tx} fallbackUserName={currentUser} variant="dark" size="sm" />
                     </div>
                   </div>
                 </div>

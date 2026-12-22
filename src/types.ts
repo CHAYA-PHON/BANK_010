@@ -27,6 +27,13 @@ export interface Transaction {
   sourceType?: "user" | "ai"; // แหล่งที่มาของรายการ
   sourceAiName?: string; // ชื่อ AI ผู้ลงข้อมูล เช่น "Claude", "ChatGPT", "n8n"
   sourceAiTokenId?: string; // ID ของ Token ที่ใช้บันทึก
+  recordedByName?: string; // ชื่อผู้บันทึกรายการ (ชื่อผู้ใช้ หรือชื่อ AI Token)
+  recordedByRole?: "user" | "ai"; // บทบาทผู้บันทึก
+  recordedByMethod?: AuthMethod | "api" | "legacy"; // วิธีเข้าใช้/ช่องทางที่ใช้บันทึก
+  updatedByName?: string; // ชื่อผู้แก้ไขล่าสุด
+  updatedByRole?: "user" | "ai";
+  updatedByMethod?: AuthMethod | "api";
+  updatedAt?: string;
 }
 
 export interface Wallet {
@@ -88,6 +95,13 @@ export interface Debt {
   sourceType?: "user" | "ai";
   sourceAiName?: string;
   sourceAiTokenId?: string;
+  recordedByName?: string;
+  recordedByRole?: "user" | "ai";
+  recordedByMethod?: AuthMethod | "api" | "legacy";
+  updatedByName?: string;
+  updatedByRole?: "user" | "ai";
+  updatedByMethod?: AuthMethod | "api";
+  updatedAt?: string;
 }
 
 export interface DebtCategoryOption {
@@ -124,6 +138,13 @@ export interface DebtPayment {
   sourceType?: "user" | "ai";
   sourceAiName?: string;
   sourceAiTokenId?: string;
+  recordedByName?: string;
+  recordedByRole?: "user" | "ai";
+  recordedByMethod?: AuthMethod | "api" | "legacy";
+  updatedByName?: string;
+  updatedByRole?: "user" | "ai";
+  updatedByMethod?: AuthMethod | "api";
+  updatedAt?: string;
 }
 
 export interface CategoryInfo {
@@ -523,3 +544,26 @@ export interface AISandboxTransaction {
   updatedAt?: string;
 }
 
+export type AuthMethod = "pin" | "password" | "token" | "register";
+
+export interface AuthSessionMeta {
+  method: AuthMethod;
+  actorName: string;
+  actorRole: "user" | "ai";
+  tokenId?: string;
+  tokenName?: string;
+  loginAt: string;
+}
+
+export interface AccessLog {
+  id: string;
+  actorName: string;
+  actorRole: "user" | "ai";
+  method: AuthMethod | "api" | "logout";
+  status: "success" | "failed";
+  summary: string;
+  tokenId?: string;
+  tokenName?: string;
+  userAgent?: string;
+  createdAt: string;
+}

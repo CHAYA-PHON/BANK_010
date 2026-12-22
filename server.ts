@@ -1226,8 +1226,10 @@ async function runLineSummaryTask(bkkDate: Date, forceRunMonthly: boolean = fals
             : "";
           const details = tx.merchantName ? ` (${tx.merchantName})` : "";
           const note = tx.note ? ` - โน้ต: ${tx.note}` : "";
-          const aiTag = tx.createdByAI && tx.sourceAiName ? ` [🤖 โดย AI: ${tx.sourceAiName}]` : "";
-          dailyMessage += `${idx + 1}) ${typeSign} ฿${(Number(tx.amount) || 0).toLocaleString()} | ${tx.category}${details} [ผ่าน ${walletName}${toWalletName}]${note}${aiTag}\n`;
+          const isAI = Boolean(tx.createdByAI || tx.sourceType === "ai" || tx.recordedByRole === "ai" || tx.sourceAiName);
+          const actorName = isAI ? (tx.sourceAiName || tx.recordedByName || "AI") : (tx.recordedByName || "ผู้ใช้");
+          const actorTag = isAI ? ` [🤖 โดย AI: ${actorName}]` : ` [👤 โดยผู้ใช้: ${actorName}]`;
+          dailyMessage += `${idx + 1}) ${typeSign} ฿${(Number(tx.amount) || 0).toLocaleString()} | ${tx.category}${details} [ผ่าน ${walletName}${toWalletName}]${note}${actorTag}\n`;
         });
       } else {
         dailyMessage += `⚠️ ไม่มีรายการบันทึกรายรับ-รายจ่ายเมื่อวาน`;
@@ -1827,6 +1829,41 @@ function logAIAudit(
   }
 }
 
+function logServerAccess(
+  userDocId: string,
+  entry: {
+    actorName: string;
+    actorRole: "user" | "ai";
+    method: "pin" | "password" | "token" | "register" | "api" | "logout";
+    status: "success" | "failed";
+    summary: string;
+    tokenId?: string;
+    tokenName?: string;
+    userAgent?: string;
+  }
+) {
+  try {
+    if (!userDocId) return;
+    const db = getServerDb();
+    const logId = `acclog-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
+    const docData = cleanObjectForServerFirestore({
+      id: logId,
+      actorName: sanitizeString(entry.actorName, 80) || "External AI",
+      actorRole: entry.actorRole === "ai" ? "ai" : "user",
+      method: entry.method,
+      status: entry.status === "failed" ? "failed" : "success",
+      summary: sanitizeString(entry.summary, 260),
+      tokenId: entry.tokenId ? sanitizeString(entry.tokenId, 128) : undefined,
+      tokenName: entry.tokenName ? sanitizeString(entry.tokenName, 80) : undefined,
+      userAgent: entry.userAgent ? sanitizeString(entry.userAgent, 160) : undefined,
+      createdAt: new Date().toISOString(),
+    });
+    setDoc(doc(db, "users", userDocId, "access_logs", logId), docData).catch(() => {});
+  } catch {
+    // Non-blocking access logger
+  }
+}
+
 // 1. Token introspection & self-check
 app.get("/api/external/me", authenticateExternalAIToken, (req: AuthenticatedRequest, res) => {
   const ctx = req.aiContext!;
@@ -2161,6 +2198,9 @@ app.post(
           sourceType: "ai",
           sourceAiName: ctx.tokenName,
           sourceAiTokenId: ctx.tokenId,
+          recordedByName: ctx.tokenName,
+          recordedByRole: "ai",
+          recordedByMethod: "api",
         });
         await setDoc(doc(db, "users", ctx.userDocId, "debt_payments", debtPaymentId), paymentObj);
       }
@@ -2186,6 +2226,9 @@ app.post(
         sourceType: "ai" as const,
         sourceAiName: ctx.tokenName,
         sourceAiTokenId: ctx.tokenId,
+        recordedByName: ctx.tokenName,
+        recordedByRole: "ai" as const,
+        recordedByMethod: "api" as const,
       });
 
       await setDoc(doc(db, "users", ctx.userDocId, "transactions", txId), newTx);
@@ -2313,6 +2356,9 @@ app.post(
         sourceType: "ai" as const,
         sourceAiName: ctx.tokenName,
         sourceAiTokenId: ctx.tokenId,
+        recordedByName: ctx.tokenName,
+        recordedByRole: "ai" as const,
+        recordedByMethod: "api" as const,
       });
 
       await setDoc(doc(db, "users", ctx.userDocId, "debts", debtId), newDebt);
@@ -2406,6 +2452,9 @@ app.post(
           sourceType: "ai" as const,
           sourceAiName: ctx.tokenName,
           sourceAiTokenId: ctx.tokenId,
+          recordedByName: ctx.tokenName,
+          recordedByRole: "ai" as const,
+          recordedByMethod: "api" as const,
         });
         await setDoc(doc(db, "users", ctx.userDocId, "transactions", txId), linkedTx);
       }
@@ -2432,6 +2481,9 @@ app.post(
         sourceType: "ai" as const,
         sourceAiName: ctx.tokenName,
         sourceAiTokenId: ctx.tokenId,
+        recordedByName: ctx.tokenName,
+        recordedByRole: "ai" as const,
+        recordedByMethod: "api" as const,
       });
 
       await Promise.all([
@@ -2645,8 +2697,19 @@ app.post("/api/auth/token-login", async (req: express.Request, res: express.Resp
     }
 
     const tokenData = tokenSnap.data() as any;
+    const reqUserAgent = typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : "";
     if (!tokenData.isActive || !safeHashEqual(tokenData.tokenHash || "", tokenHash)) {
       recordTokenLoginFailure(ip);
+      logServerAccess(indexData.userDocId, {
+        actorName: sanitizeString(tokenData.name, 80) || "External AI",
+        actorRole: "ai",
+        method: "token",
+        status: "failed",
+        summary: `พยายามลงชื่อเข้าใช้ด้วย Token ที่ถูกปิดใช้งาน ("${sanitizeString(tokenData.name, 80) || "AI"}")`,
+        tokenId: indexData.tokenId,
+        tokenName: sanitizeString(tokenData.name, 80) || undefined,
+        userAgent: reqUserAgent,
+      });
       return res.status(401).json({
         success: false,
         error: "Token นี้ถูกปิดใช้งานหรือไม่ถูกต้อง",
@@ -2656,6 +2719,16 @@ app.post("/api/auth/token-login", async (req: express.Request, res: express.Resp
     const todayStr = getBangkokParts(new Date()).dateStr;
     if (tokenData.expiresAt && isValidDateStr(tokenData.expiresAt) && tokenData.expiresAt < todayStr) {
       recordTokenLoginFailure(ip);
+      logServerAccess(indexData.userDocId, {
+        actorName: sanitizeString(tokenData.name, 80) || "External AI",
+        actorRole: "ai",
+        method: "token",
+        status: "failed",
+        summary: `พยายามลงชื่อเข้าใช้ด้วย Token ที่หมดอายุแล้ว ("${sanitizeString(tokenData.name, 80) || "AI"}")`,
+        tokenId: indexData.tokenId,
+        tokenName: sanitizeString(tokenData.name, 80) || undefined,
+        userAgent: reqUserAgent,
+      });
       return res.status(401).json({
         success: false,
         error: `Token นี้หมดอายุแล้วเมื่อวันที่ ${tokenData.expiresAt}`,
@@ -2697,6 +2770,17 @@ app.post("/api/auth/token-login", async (req: express.Request, res: express.Resp
         summary: `ลงชื่อเข้าใช้หน้าเว็บด้วย Token "${tokenName}"`,
       }
     );
+
+    logServerAccess(indexData.userDocId, {
+      actorName: tokenName,
+      actorRole: "ai",
+      method: "token",
+      status: "success",
+      summary: `เข้าสู่ระบบหน้าเว็บด้วย AI Token "${tokenName}" (บัญชี ${displayUsername})`,
+      tokenId: indexData.tokenId,
+      tokenName,
+      userAgent: reqUserAgent,
+    });
 
     return res.json({
       success: true,
@@ -2768,10 +2852,9 @@ app.put(
         toWalletId: nextType === "transfer"
           ? (body.toWalletId !== undefined ? sanitizeString(body.toWalletId, 128) || undefined : beforeTx.toWalletId)
           : undefined,
-        createdByAI: true,
-        sourceType: "ai" as const,
-        sourceAiName: ctx.tokenName,
-        sourceAiTokenId: ctx.tokenId,
+        updatedByName: ctx.tokenName,
+        updatedByRole: "ai" as const,
+        updatedByMethod: "api" as const,
         updatedAt: new Date().toISOString(),
       });
 
@@ -3025,10 +3108,10 @@ app.put(
         interestRate: body.interestRate !== undefined && Number.isFinite(Number(body.interestRate)) ? Number(body.interestRate) : beforeData.interestRate,
         minimumMonthlyPayment: body.minimumMonthlyPayment !== undefined && Number.isFinite(Number(body.minimumMonthlyPayment)) ? Number(body.minimumMonthlyPayment) : beforeData.minimumMonthlyPayment,
         status: nextRemaining <= 0 ? "paid" : body.status === "paid" ? "paid" : "active",
-        createdByAI: true,
-        sourceType: "ai" as const,
-        sourceAiName: ctx.tokenName,
-        sourceAiTokenId: ctx.tokenId,
+        updatedByName: ctx.tokenName,
+        updatedByRole: "ai" as const,
+        updatedByMethod: "api" as const,
+        updatedAt: new Date().toISOString(),
       });
 
       await setDoc(ref, updated);
@@ -3129,10 +3212,10 @@ app.put(
         date: isValidDateStr(body.date) ? body.date : beforePay.date,
         note: body.note !== undefined ? sanitizeString(body.note, 500) || undefined : beforePay.note,
         walletId: body.walletId !== undefined ? sanitizeString(body.walletId, 128) : beforePay.walletId,
-        createdByAI: true,
-        sourceType: "ai" as const,
-        sourceAiName: ctx.tokenName,
-        sourceAiTokenId: ctx.tokenId,
+        updatedByName: ctx.tokenName,
+        updatedByRole: "ai" as const,
+        updatedByMethod: "api" as const,
+        updatedAt: new Date().toISOString(),
       });
 
       const debtRef = doc(db, "users", ctx.userDocId, "debts", debtId);
@@ -3165,10 +3248,10 @@ app.put(
               interestAmount: nextInterest,
               date: updatedPay.date,
               note: updatedPay.note,
-              createdByAI: true,
-              sourceType: "ai" as const,
-              sourceAiName: ctx.tokenName,
-              sourceAiTokenId: ctx.tokenId,
+              updatedByName: ctx.tokenName,
+              updatedByRole: "ai" as const,
+              updatedByMethod: "api" as const,
+              updatedAt: new Date().toISOString(),
             })
           );
         }

@@ -6,6 +6,8 @@ import {
 import { Wallet, Transaction, Debt, DebtPayment } from "../types";
 import MonthlyReport from "./MonthlyReport";
 import AITokenManager from "./AITokenManager";
+import AccessLogPanel from "./AccessLogPanel";
+import { formatActorText } from "../lib/provenance";
 import { doc, setDoc } from "firebase/firestore";
 import { db } from "../firebase";
 
@@ -264,11 +266,11 @@ export default function SettingsScreen({
   const handleExportCSV = () => {
     try {
       let csvContent = "data:text/csv;charset=utf-8,\uFEFF"; // Add BOM for Thai encoding in Excel
-      csvContent += "วันที่,เวลา,ประเภท,จำนวนเงิน,หมวดหมู่,ชื่อร้านค้า/รายละเอียด,กระเป๋าเงิน,บันทึก,แหล่งที่มา (AI)\n";
+      csvContent += "วันที่,เวลา,ประเภท,จำนวนเงิน,หมวดหมู่,ชื่อร้านค้า/รายละเอียด,กระเป๋าเงิน,บันทึก,ผู้บันทึกรายการ\n";
 
       transactions.forEach((tx) => {
         const walletName = wallets.find((w) => w.id === tx.walletId)?.name || "ทั่วไป";
-        const aiSource = tx.createdByAI && tx.sourceAiName ? `AI: ${tx.sourceAiName}` : "ผู้ใช้บันทึกเอง";
+        const aiSource = formatActorText(tx, currentUser);
         const row = [
           tx.date,
           tx.time || "",
@@ -720,6 +722,9 @@ export default function SettingsScreen({
 
       {/* External AI Token Management Section */}
       <AITokenManager currentUser={currentUser} />
+
+      {/* Unified Login / Access History Section */}
+      <AccessLogPanel currentUser={currentUser} />
 
       {/* LINE Notification Setting Section */}
       <div id="line-notify-settings" className="bg-white/5 backdrop-blur-md border border-white/10 rounded-3xl p-6 shadow-xl space-y-4">

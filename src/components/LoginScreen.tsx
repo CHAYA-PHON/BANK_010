@@ -3,6 +3,8 @@ import { Coins, ShieldCheck, KeyRound, Eye, EyeOff, Sparkles, HelpCircle, Bot } 
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { db } from "../firebase";
 import { getApiUrl } from "../lib/api";
+import { logAccessEvent } from "../lib/provenance";
+import { AuthMethod } from "../types";
 
 export interface TokenLoginMeta {
   method: "token";
@@ -13,7 +15,12 @@ export interface TokenLoginMeta {
 }
 
 interface LoginScreenProps {
-  onLoginSuccess: (username: string, rememberDevice?: boolean, tokenMeta?: TokenLoginMeta) => void;
+  onLoginSuccess: (
+    username: string,
+    rememberDevice?: boolean,
+    tokenMeta?: TokenLoginMeta,
+    authMethod?: AuthMethod
+  ) => void;
   theme?: "dark" | "light";
 }
 
@@ -122,13 +129,28 @@ export default function LoginScreen({ onLoginSuccess, theme = "dark" }: LoginScr
 
       if (userSnapshot.exists()) {
         const userData = userSnapshot.data();
+        const displayName = userData.username || trimmedUsername;
         if (userData.pin === pinToVerify) {
+          void logAccessEvent(trimmedUsername, {
+            actorName: displayName,
+            actorRole: "user",
+            method: "pin",
+            status: "success",
+            summary: `เข้าสู่ระบบด้วยรหัส PIN (${displayName})`,
+          });
           setSuccessMessage("ยินดีต้อนรับกลับเข้าสู่ระบบ!");
           localStorage.setItem("last_logged_in_username", trimmedUsername);
           setTimeout(() => {
-            onLoginSuccess(userData.username || trimmedUsername, rememberDevice);
+            onLoginSuccess(displayName, rememberDevice, undefined, "pin");
           }, 500);
         } else {
+          void logAccessEvent(trimmedUsername, {
+            actorName: displayName,
+            actorRole: "user",
+            method: "pin",
+            status: "failed",
+            summary: `พยายามเข้าสู่ระบบด้วยรหัส PIN ไม่ถูกต้อง`,
+          });
           setErrorMessage("รหัส PIN ไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง");
           setPin("");
         }
@@ -178,13 +200,28 @@ export default function LoginScreen({ onLoginSuccess, theme = "dark" }: LoginScr
 
       if (userSnapshot.exists()) {
         const userData = userSnapshot.data();
+        const displayName = userData.username || trimmedUsername;
         if (userData.password === password) {
+          void logAccessEvent(trimmedUsername, {
+            actorName: displayName,
+            actorRole: "user",
+            method: "password",
+            status: "success",
+            summary: `เข้าสู่ระบบด้วยรหัสผ่าน (${displayName})`,
+          });
           setSuccessMessage("ลงชื่อเข้าใช้สำเร็จ!");
           localStorage.setItem("last_logged_in_username", trimmedUsername);
           setTimeout(() => {
-            onLoginSuccess(userData.username || trimmedUsername, rememberDevice);
+            onLoginSuccess(displayName, rememberDevice, undefined, "password");
           }, 500);
         } else {
+          void logAccessEvent(trimmedUsername, {
+            actorName: displayName,
+            actorRole: "user",
+            method: "password",
+            status: "failed",
+            summary: `พยายามเข้าสู่ระบบด้วยรหัสผ่านไม่ถูกต้อง`,
+          });
           setErrorMessage("รหัสผ่านไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง");
         }
       } else {
@@ -271,13 +308,18 @@ export default function LoginScreen({ onLoginSuccess, theme = "dark" }: LoginScr
       localStorage.setItem("last_logged_in_username", data.userDocId || data.username.toLowerCase());
 
       setTimeout(() => {
-        onLoginSuccess(data.username, rememberDevice, {
-          method: "token",
-          tokenId: data.tokenId,
-          tokenName: data.tokenName,
-          permissions: Array.isArray(data.permissions) ? data.permissions : [],
-          expiresAt: data.expiresAt || undefined,
-        });
+        onLoginSuccess(
+          data.username,
+          rememberDevice,
+          {
+            method: "token",
+            tokenId: data.tokenId,
+            tokenName: data.tokenName,
+            permissions: Array.isArray(data.permissions) ? data.permissions : [],
+            expiresAt: data.expiresAt || undefined,
+          },
+          "token"
+        );
       }, 450);
     } catch (err) {
       console.error("Token login error:", err);
@@ -327,11 +369,18 @@ export default function LoginScreen({ onLoginSuccess, theme = "dark" }: LoginScr
       };
 
       await setDoc(userDocRef, newUserDoc);
+      void logAccessEvent(trimmedUsername, {
+        actorName: setupUsername.trim(),
+        actorRole: "user",
+        method: "register",
+        status: "success",
+        summary: `สมัครบัญชีใหม่และเข้าสู่ระบบ (${setupUsername.trim()})`,
+      });
       setSuccessMessage("สร้างบัญชีผู้ใช้สำเร็จแล้ว!");
       localStorage.setItem("last_logged_in_username", trimmedUsername);
       
       setTimeout(() => {
-        onLoginSuccess(setupUsername.trim(), rememberDevice);
+        onLoginSuccess(setupUsername.trim(), rememberDevice, undefined, "register");
       }, 1000);
     } catch (err) {
       console.error("Setup error:", err);

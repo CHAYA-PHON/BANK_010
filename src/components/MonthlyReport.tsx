@@ -1,5 +1,6 @@
 import { useState, useMemo } from "react";
 import { Transaction, Wallet, Debt, DebtPayment, CATEGORIES } from "../types";
+import ActorBadge from "./ActorBadge";
 import { 
   Printer, Download, FileText, Image as ImageIcon, Calendar, 
   ArrowUpRight, ArrowDownLeft, ArrowRightLeft, Wallet as WalletIcon, 
@@ -1281,11 +1282,9 @@ export default function MonthlyReport({
                               <td className="py-2.5 px-4 text-slate-800 font-semibold">
                                 {tx.merchantName || "-"}
                                 {tx.note && <span className="block text-[10px] text-slate-500 font-normal mt-0.5">📝 {tx.note}</span>}
-                                {tx.createdByAI && tx.sourceAiName && (
-                                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-cyan-50 text-cyan-700 border border-cyan-200">
-                                    🤖 โดย {tx.sourceAiName}
-                                  </span>
-                                )}
+                                <div className="mt-1">
+                                  <ActorBadge record={tx} fallbackUserName={currentUser} variant="print" size="xs" />
+                                </div>
                               </td>
                               <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
                                 {foundWallet ? (
@@ -1349,11 +1348,9 @@ export default function MonthlyReport({
                               <td className="py-2.5 px-4 text-slate-800 font-semibold">
                                 {tx.merchantName || "-"}
                                 {tx.note && <span className="block text-[10px] text-slate-500 font-normal mt-0.5">📝 {tx.note}</span>}
-                                {tx.createdByAI && tx.sourceAiName && (
-                                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-cyan-50 text-cyan-700 border border-cyan-200">
-                                    🤖 โดย {tx.sourceAiName}
-                                  </span>
-                                )}
+                                <div className="mt-1">
+                                  <ActorBadge record={tx} fallbackUserName={currentUser} variant="print" size="xs" />
+                                </div>
                               </td>
                               <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
                                 {foundWallet ? (
@@ -1413,11 +1410,9 @@ export default function MonthlyReport({
                               <td className="py-2.5 px-4 text-slate-800 font-semibold">
                                 {tx.merchantName || "-"}
                                 {tx.note && <span className="block text-[10px] text-slate-500 font-normal mt-0.5">📝 {tx.note}</span>}
-                                {tx.createdByAI && tx.sourceAiName && (
-                                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-cyan-50 text-cyan-700 border border-cyan-200">
-                                    🤖 โดย {tx.sourceAiName}
-                                  </span>
-                                )}
+                                <div className="mt-1">
+                                  <ActorBadge record={tx} fallbackUserName={currentUser} variant="print" size="xs" />
+                                </div>
                               </td>
                               <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
                                 {fromWallet ? (

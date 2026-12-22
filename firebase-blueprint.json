@@ -19,7 +19,14 @@
         "createdByAI": "boolean",
         "sourceType": "string",
         "sourceAiName": "string",
-        "sourceAiTokenId": "string"
+        "sourceAiTokenId": "string",
+        "recordedByName": "string",
+        "recordedByRole": "string",
+        "recordedByMethod": "string",
+        "updatedByName": "string",
+        "updatedByRole": "string",
+        "updatedByMethod": "string",
+        "updatedAt": "string"
       }
     },
     {
@@ -54,7 +61,14 @@
         "createdByAI": "boolean",
         "sourceType": "string",
         "sourceAiName": "string",
-        "sourceAiTokenId": "string"
+        "sourceAiTokenId": "string",
+        "recordedByName": "string",
+        "recordedByRole": "string",
+        "recordedByMethod": "string",
+        "updatedByName": "string",
+        "updatedByRole": "string",
+        "updatedByMethod": "string",
+        "updatedAt": "string"
       }
     },
     {
@@ -71,7 +85,14 @@
         "createdByAI": "boolean",
         "sourceType": "string",
         "sourceAiName": "string",
-        "sourceAiTokenId": "string"
+        "sourceAiTokenId": "string",
+        "recordedByName": "string",
+        "recordedByRole": "string",
+        "recordedByMethod": "string",
+        "updatedByName": "string",
+        "updatedByRole": "string",
+        "updatedByMethod": "string",
+        "updatedAt": "string"
       }
     },
     {
@@ -226,6 +247,22 @@
         "sourceAiTokenId": "string",
         "createdAt": "string",
         "updatedAt": "string"
+      }
+    },
+    {
+      "name": "access_logs",
+      "description": "Unified login, failed-login, and logout access history across PIN, password, registration, and AI token sign-in methods",
+      "fields": {
+        "id": "string",
+        "actorName": "string",
+        "actorRole": "string",
+        "method": "string",
+        "status": "string",
+        "summary": "string",
+        "tokenId": "string",
+        "tokenName": "string",
+        "userAgent": "string",
+        "createdAt": "string"
       }
     }
   ]

@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
-import { Transaction, Wallet, Debt, DebtPayment, MonthlyGoal, VehicleService, AcService, UtilityBill } from "./types";
+import { Transaction, Wallet, Debt, DebtPayment, MonthlyGoal, VehicleService, AcService, UtilityBill, AuthMethod, AuthSessionMeta } from "./types";
+import { logAccessEvent } from "./lib/provenance";
 import SlipUploader from "./components/SlipUploader";
 import TransactionForm from "./components/TransactionForm";
 import DashboardStats from "./components/DashboardStats";
@@ -109,14 +110,44 @@ export default function App() {
   // Non-secret metadata for sessions authenticated via Token (raw token is never stored)
   const [tokenSession, setTokenSession] = useState<TokenLoginMeta | null>(() => {
     try {
-      const raw = sessionStorage.getItem("auth_token_meta");
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as TokenLoginMeta;
-      return parsed && parsed.method === "token" && parsed.tokenName ? parsed : null;
+      const sessionRaw = sessionStorage.getItem("auth_token_meta");
+      if (sessionRaw) {
+        const parsed = JSON.parse(sessionRaw) as TokenLoginMeta;
+        return parsed && parsed.method === "token" && parsed.tokenName ? parsed : null;
+      }
+      if (localStorage.getItem("remember_device") === "true") {
+        const rememberedRaw = localStorage.getItem("remembered_token_meta");
+        if (rememberedRaw) {
+          const parsed = JSON.parse(rememberedRaw) as TokenLoginMeta;
+          return parsed && parsed.method === "token" && parsed.tokenName ? parsed : null;
+        }
+      }
+      return null;
     } catch {
       return null;
     }
   });
+
+  // Track current auth method & actor name (non-secret metadata only)
+  const [authSession, setAuthSession] = useState<AuthSessionMeta | null>(() => {
+    try {
+      const sessionRaw = sessionStorage.getItem("auth_session_meta");
+      if (sessionRaw) {
+        return JSON.parse(sessionRaw) as AuthSessionMeta;
+      }
+      if (localStorage.getItem("remember_device") === "true") {
+        const rememberedRaw = localStorage.getItem("remembered_auth_session");
+        if (rememberedRaw) {
+          return JSON.parse(rememberedRaw) as AuthSessionMeta;
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  });
+
+  const activeActorName = tokenSession?.tokenName || currentUser || authSession?.actorName || "เจ้าของบัญชี";
 
   const tokenProvenance = tokenSession
     ? {
@@ -124,8 +155,32 @@ export default function App() {
         sourceType: "ai" as const,
         sourceAiName: tokenSession.tokenName,
         sourceAiTokenId: tokenSession.tokenId,
+        recordedByName: tokenSession.tokenName,
+        recordedByRole: "ai" as const,
+        recordedByMethod: "token" as const,
       }
-    : {};
+    : {
+        createdByAI: false,
+        sourceType: "user" as const,
+        recordedByName: currentUser || authSession?.actorName || "เจ้าของบัญชี",
+        recordedByRole: "user" as const,
+        recordedByMethod: (authSession?.method || "legacy") as AuthMethod | "legacy",
+      };
+
+  const getUpdateProvenance = () =>
+    tokenSession
+      ? {
+          updatedByName: tokenSession.tokenName,
+          updatedByRole: "ai" as const,
+          updatedByMethod: "token" as const,
+          updatedAt: new Date().toISOString(),
+        }
+      : {
+          updatedByName: currentUser || authSession?.actorName || "เจ้าของบัญชี",
+          updatedByRole: "user" as const,
+          updatedByMethod: (authSession?.method || "pin") as AuthMethod,
+          updatedAt: new Date().toISOString(),
+        };
 
   // Non-blocking audit logger for UI mutations performed while signed in via Token
   const logUiAIAudit = (
@@ -1047,6 +1102,7 @@ export default function App() {
     const updatedTx: Transaction = {
       ...editingTransaction,
       ...data,
+      ...getUpdateProvenance(),
     };
 
     // Step 1: Find and revert all old DebtPayments associated with editingTransaction
@@ -1158,6 +1214,7 @@ export default function App() {
             date: updatedTx.date,
             note: updatedTx.note || `ชำระหนี้ผ่านรายการแก้ไข: ${targetDebt.description || targetDebt.creditorDebtorName}`,
             createdAt: new Date().toISOString(),
+            ...tokenProvenance,
           };
 
           workingPayments = [newPayment, ...workingPayments];
@@ -1196,6 +1253,7 @@ export default function App() {
           date: updatedTx.date,
           note: updatedTx.note || `ชำระหนี้ผ่านรายการแก้ไข: ${targetDebt.creditorDebtorName}`,
           createdAt: new Date().toISOString(),
+          ...tokenProvenance,
         };
 
         workingPayments = [newPayment, ...workingPayments];
@@ -1663,11 +1721,15 @@ export default function App() {
     if (!currentUser) return;
     const userDocId = currentUser.toLowerCase().trim();
     const prevDebt = debts.find((d) => d.id === updatedDebt.id) || null;
+    const debtWithProvenance: Debt = {
+      ...updatedDebt,
+      ...getUpdateProvenance(),
+    };
 
-    const updatedDebts = debts.map((d) => (d.id === updatedDebt.id ? updatedDebt : d));
+    const updatedDebts = debts.map((d) => (d.id === updatedDebt.id ? debtWithProvenance : d));
     saveDebts(updatedDebts);
     try {
-      await setDoc(doc(db, "users", userDocId, "debts", updatedDebt.id), cleanObjectForFirestore(updatedDebt));
+      await setDoc(doc(db, "users", userDocId, "debts", updatedDebt.id), cleanObjectForFirestore(debtWithProvenance));
       logUiAIAudit(
         "update",
         "debts",
@@ -1760,36 +1822,81 @@ export default function App() {
     }
   };
 
-  const handleLoginSuccess = (username: string, rememberDevice?: boolean, tokenMeta?: TokenLoginMeta) => {
+  const handleLoginSuccess = (
+    username: string,
+    rememberDevice?: boolean,
+    tokenMeta?: TokenLoginMeta,
+    authMethod?: AuthMethod
+  ) => {
+    const resolvedMethod: AuthMethod = tokenMeta ? "token" : authMethod || "pin";
+    const nextAuthSession: AuthSessionMeta = {
+      method: resolvedMethod,
+      actorName: tokenMeta ? tokenMeta.tokenName : username,
+      actorRole: tokenMeta ? "ai" : "user",
+      tokenId: tokenMeta?.tokenId,
+      tokenName: tokenMeta?.tokenName,
+      loginAt: new Date().toISOString(),
+    };
+
     setCurrentUser(username);
     sessionStorage.setItem("current_user", username);
     setIsLoggedIn(true);
     sessionStorage.setItem("is_logged_in", "true");
+    setAuthSession(nextAuthSession);
+    sessionStorage.setItem("auth_session_meta", JSON.stringify(nextAuthSession));
+
     if (tokenMeta) {
       setTokenSession(tokenMeta);
       sessionStorage.setItem("auth_token_meta", JSON.stringify(tokenMeta));
     } else {
       setTokenSession(null);
       sessionStorage.removeItem("auth_token_meta");
+      localStorage.removeItem("remembered_token_meta");
     }
+
     if (rememberDevice) {
       localStorage.setItem("remember_device", "true");
       localStorage.setItem("remembered_user", username);
+      localStorage.setItem("remembered_auth_session", JSON.stringify(nextAuthSession));
+      if (tokenMeta) {
+        localStorage.setItem("remembered_token_meta", JSON.stringify(tokenMeta));
+      } else {
+        localStorage.removeItem("remembered_token_meta");
+      }
     } else {
       localStorage.removeItem("remember_device");
       localStorage.removeItem("remembered_user");
+      localStorage.removeItem("remembered_auth_session");
+      localStorage.removeItem("remembered_token_meta");
     }
   };
 
   const handleLogout = () => {
+    if (currentUser) {
+      void logAccessEvent(currentUser, {
+        actorName: activeActorName,
+        actorRole: tokenSession ? "ai" : "user",
+        method: "logout",
+        status: "success",
+        summary: tokenSession
+          ? `ออกจากระบบ (เซสชัน AI Token "${tokenSession.tokenName}")`
+          : `ออกจากระบบ (${currentUser})`,
+        tokenId: tokenSession?.tokenId,
+        tokenName: tokenSession?.tokenName,
+      });
+    }
     setIsLoggedIn(false);
     setCurrentUser("");
     setTokenSession(null);
+    setAuthSession(null);
     sessionStorage.removeItem("is_logged_in");
     sessionStorage.removeItem("current_user");
     sessionStorage.removeItem("auth_token_meta");
+    sessionStorage.removeItem("auth_session_meta");
     localStorage.removeItem("remember_device");
     localStorage.removeItem("remembered_user");
+    localStorage.removeItem("remembered_token_meta");
+    localStorage.removeItem("remembered_auth_session");
     setTransactions([]);
     setWallets([]);
     setMonthlyGoals([]);
@@ -2194,6 +2301,7 @@ export default function App() {
                   onDelete={handleDeleteTransaction}
                   onEdit={handleEditTrigger}
                   wallets={wallets}
+                  currentUser={currentUser}
                 />
               </div>
             </div>
@@ -2252,6 +2360,7 @@ export default function App() {
                 onDeleteTransaction={handleDeleteTransaction}
                 onReorderWallets={handleReorderWallets}
                 theme={theme}
+                currentUser={currentUser}
               />
             ) : (
               <DebtManager
