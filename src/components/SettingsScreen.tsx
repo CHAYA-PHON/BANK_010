@@ -3,10 +3,11 @@ import {
   ShieldAlert, KeyRound, Download, Upload, Trash2, LogOut, Check, Save, Sparkles, AlertTriangle, Globe, Link,
   Bell, Send, User, Users, RefreshCw, Clock, MessageSquare, Copy, Palette, Moon, Sun, FileSpreadsheet, Settings
 } from "lucide-react";
-import { Wallet, Transaction, Debt, DebtPayment } from "../types";
+import { Wallet, Transaction, Debt, DebtPayment, CustomCategory } from "../types";
 import MonthlyReport from "./MonthlyReport";
 import AITokenManager from "./AITokenManager";
 import AccessLogPanel from "./AccessLogPanel";
+import CategoryManager from "./CategoryManager";
 import { formatActorText } from "../lib/provenance";
 import { getApiUrl } from "../lib/api";
 import { doc, setDoc } from "firebase/firestore";
@@ -29,6 +30,31 @@ interface SettingsScreenProps {
   setTheme?: (t: "dark" | "light") => void;
   accentColor?: string;
   setAccentColor?: (c: string) => void;
+  categories?: CustomCategory[];
+  onAddCategory?: (data: {
+    name: string;
+    icon: string;
+    color: string;
+    textColor: string;
+    borderColor: string;
+    hexColor: string;
+  }) => Promise<string | null> | string | null;
+  onUpdateCategory?: (
+    id: string,
+    data: {
+      name: string;
+      icon: string;
+      color: string;
+      textColor: string;
+      borderColor: string;
+      hexColor: string;
+    },
+    renameTransactions: boolean
+  ) => Promise<string | null> | string | null;
+  onDeleteCategory?: (
+    id: string,
+    reassignTo?: string
+  ) => Promise<string | null> | string | null;
 }
 
 export default function SettingsScreen({
@@ -48,6 +74,10 @@ export default function SettingsScreen({
   setTheme = () => {},
   accentColor = "indigo",
   setAccentColor = () => {},
+  categories,
+  onAddCategory,
+  onUpdateCategory,
+  onDeleteCategory,
 }: SettingsScreenProps) {
   const [activeSubTab, setActiveSubTab] = useState<"report" | "settings">(initialSubTab);
   const [currentPin, setCurrentPin] = useState("");
@@ -781,6 +811,17 @@ export default function SettingsScreen({
           )}
         </form>
       </div>
+
+      {/* Custom Categories Management Section */}
+      {categories && onAddCategory && onUpdateCategory && onDeleteCategory && (
+        <CategoryManager
+          categories={categories}
+          transactions={transactions}
+          onAddCategory={onAddCategory}
+          onUpdateCategory={onUpdateCategory}
+          onDeleteCategory={onDeleteCategory}
+        />
+      )}
 
       {/* External AI Token Management Section */}
       <AITokenManager currentUser={currentUser} />

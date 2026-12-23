@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
-import { Transaction, Wallet, Debt, DebtPayment, MonthlyGoal, VehicleService, AcService, UtilityBill, AuthMethod, AuthSessionMeta } from "./types";
+import { Transaction, Wallet, Debt, DebtPayment, MonthlyGoal, VehicleService, AcService, UtilityBill, AuthMethod, AuthSessionMeta, CustomCategory } from "./types";
 import { logAccessEvent } from "./lib/provenance";
+import { DEFAULT_CATEGORY_LIST, sortCategories } from "./lib/categories";
 import SlipUploader from "./components/SlipUploader";
 import TransactionForm from "./components/TransactionForm";
 import DashboardStats from "./components/DashboardStats";
@@ -246,6 +247,8 @@ export default function App() {
   const [vehicles, setVehicles] = useState<VehicleService[]>([]);
   const [acServices, setAcServices] = useState<AcService[]>([]);
   const [utilityBills, setUtilityBills] = useState<UtilityBill[]>([]);
+  const [categories, setCategories] = useState<CustomCategory[]>(DEFAULT_CATEGORY_LIST);
+  const [categoriesPersisted, setCategoriesPersisted] = useState<boolean>(false);
   const [selectedMonth, setSelectedMonth] = useState<string>("");
   const [activeTab, setActiveTab] = useState<"scan" | "manual">("manual");
   const [currentPage, setCurrentPage] = useState<"dashboard" | "records" | "wallets" | "settings" | "debts" | "report" | "services" | "salary" | "sandbox">("dashboard");
@@ -796,6 +799,43 @@ export default function App() {
         const saved = localStorage.getItem(`money_tracker_utility_bills_${userDocId}`);
         if (saved) {
           try { setUtilityBills(JSON.parse(saved)); } catch (e) { setUtilityBills([]); }
+        }
+      }
+
+      // 9. Load Custom Categories
+      try {
+        const catColRef = collection(db, "users", userDocId, "categories");
+        const catSnapshot = await getDocs(catColRef);
+        const catList: CustomCategory[] = [];
+        catSnapshot.forEach((docSnap) => {
+          catList.push(docSnap.data() as CustomCategory);
+        });
+        if (catList.length > 0) {
+          const sortedCats = sortCategories(catList);
+          setCategories(sortedCats);
+          setCategoriesPersisted(true);
+          localStorage.setItem(`money_tracker_categories_${userDocId}`, JSON.stringify(sortedCats));
+        } else {
+          setCategories(DEFAULT_CATEGORY_LIST);
+          setCategoriesPersisted(false);
+          localStorage.removeItem(`money_tracker_categories_${userDocId}`);
+        }
+      } catch (err) {
+        const saved = localStorage.getItem(`money_tracker_categories_${userDocId}`);
+        if (saved) {
+          try {
+            const parsed = JSON.parse(saved);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              setCategories(sortCategories(parsed));
+              setCategoriesPersisted(true);
+            } else {
+              setCategories(DEFAULT_CATEGORY_LIST);
+            }
+          } catch (e) {
+            setCategories(DEFAULT_CATEGORY_LIST);
+          }
+        } else {
+          setCategories(DEFAULT_CATEGORY_LIST);
         }
       }
 
@@ -1772,6 +1812,180 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  // Category CRUD (persisted to Firestore under users/{userDocId}/categories)
+  const ensureCategoriesPersisted = async (userDocId: string, baseList: CustomCategory[]) => {
+    if (categoriesPersisted) return;
+    await Promise.all(
+      baseList.map((cat) =>
+        setDoc(doc(db, "users", userDocId, "categories", cat.id), cleanObjectForFirestore(cat))
+      )
+    );
+    setCategoriesPersisted(true);
+  };
+
+  const handleAddCategory = async (data: {
+    name: string;
+    icon: string;
+    color: string;
+    textColor: string;
+    borderColor: string;
+    hexColor: string;
+  }): Promise<string | null> => {
+    if (!currentUser) return "กรุณาเข้าสู่ระบบก่อน";
+    const userDocId = currentUser.toLowerCase().trim();
+    const trimmedName = data.name.trim();
+    if (!trimmedName) return "กรุณากรอกชื่อหมวดหมู่";
+    if (categories.some((c) => c.name.trim().toLowerCase() === trimmedName.toLowerCase())) {
+      return `มีหมวดหมู่ "${trimmedName}" อยู่แล้ว`;
+    }
+
+    const newCat: CustomCategory = {
+      id: `cat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: trimmedName,
+      icon: data.icon,
+      color: data.color,
+      textColor: data.textColor,
+      borderColor: data.borderColor,
+      hexColor: data.hexColor,
+      sortOrder: categories.reduce((max, c) => Math.max(max, c.sortOrder ?? 0), -1) + 1,
+      isDefault: false,
+      createdAt: new Date().toISOString(),
+    };
+
+    try {
+      await ensureCategoriesPersisted(userDocId, categories);
+      await setDoc(doc(db, "users", userDocId, "categories", newCat.id), cleanObjectForFirestore(newCat));
+      const next = sortCategories([...categories, newCat]);
+      setCategories(next);
+      localStorage.setItem(`money_tracker_categories_${userDocId}`, JSON.stringify(next));
+      logUiAIAudit("create", "categories", `เพิ่มหมวดหมู่ "${newCat.name}"`, newCat.id, null, newCat);
+      return null;
+    } catch (err) {
+      console.error("Failed to add category:", err);
+      return "บันทึกหมวดหมู่ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
+    }
+  };
+
+  const handleUpdateCategory = async (
+    id: string,
+    data: {
+      name: string;
+      icon: string;
+      color: string;
+      textColor: string;
+      borderColor: string;
+      hexColor: string;
+    },
+    renameTransactions: boolean
+  ): Promise<string | null> => {
+    if (!currentUser) return "กรุณาเข้าสู่ระบบก่อน";
+    const userDocId = currentUser.toLowerCase().trim();
+    const existing = categories.find((c) => c.id === id);
+    if (!existing) return "ไม่พบหมวดหมู่ที่ต้องการแก้ไข";
+    const trimmedName = data.name.trim();
+    if (!trimmedName) return "กรุณากรอกชื่อหมวดหมู่";
+    if (
+      categories.some(
+        (c) => c.id !== id && c.name.trim().toLowerCase() === trimmedName.toLowerCase()
+      )
+    ) {
+      return `มีหมวดหมู่ "${trimmedName}" อยู่แล้ว`;
+    }
+
+    const updatedCat: CustomCategory = {
+      ...existing,
+      name: trimmedName,
+      icon: data.icon,
+      color: data.color,
+      textColor: data.textColor,
+      borderColor: data.borderColor,
+      hexColor: data.hexColor,
+      updatedAt: new Date().toISOString(),
+    };
+
+    try {
+      await ensureCategoriesPersisted(userDocId, categories);
+      await setDoc(doc(db, "users", userDocId, "categories", id), cleanObjectForFirestore(updatedCat));
+      const next = sortCategories(categories.map((c) => (c.id === id ? updatedCat : c)));
+      setCategories(next);
+      localStorage.setItem(`money_tracker_categories_${userDocId}`, JSON.stringify(next));
+
+      if (renameTransactions && existing.name !== trimmedName) {
+        const affected = transactions.filter((tx) => tx.category === existing.name);
+        if (affected.length > 0) {
+          const nextTxs = transactions.map((tx) =>
+            tx.category === existing.name ? { ...tx, category: trimmedName } : tx
+          );
+          saveTransactions(nextTxs);
+          await Promise.all(
+            affected.map((tx) =>
+              setDoc(
+                doc(db, "users", userDocId, "transactions", tx.id),
+                cleanObjectForFirestore({ ...tx, category: trimmedName })
+              )
+            )
+          );
+        }
+      }
+
+      logUiAIAudit(
+        "update",
+        "categories",
+        `แก้ไขหมวดหมู่ "${existing.name}" → "${updatedCat.name}"`,
+        id,
+        existing,
+        updatedCat
+      );
+      return null;
+    } catch (err) {
+      console.error("Failed to update category:", err);
+      return "แก้ไขหมวดหมู่ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
+    }
+  };
+
+  const handleDeleteCategory = async (
+    id: string,
+    reassignTo?: string
+  ): Promise<string | null> => {
+    if (!currentUser) return "กรุณาเข้าสู่ระบบก่อน";
+    if (categories.length <= 1) return "ต้องมีหมวดหมู่เหลืออย่างน้อย 1 หมวดหมู่";
+    const userDocId = currentUser.toLowerCase().trim();
+    const existing = categories.find((c) => c.id === id);
+    if (!existing) return "ไม่พบหมวดหมู่ที่ต้องการลบ";
+
+    try {
+      await ensureCategoriesPersisted(userDocId, categories);
+      await deleteDoc(doc(db, "users", userDocId, "categories", id));
+      const next = sortCategories(categories.filter((c) => c.id !== id));
+      setCategories(next);
+      localStorage.setItem(`money_tracker_categories_${userDocId}`, JSON.stringify(next));
+
+      if (reassignTo) {
+        const affected = transactions.filter((tx) => tx.category === existing.name);
+        if (affected.length > 0) {
+          const nextTxs = transactions.map((tx) =>
+            tx.category === existing.name ? { ...tx, category: reassignTo } : tx
+          );
+          saveTransactions(nextTxs);
+          await Promise.all(
+            affected.map((tx) =>
+              setDoc(
+                doc(db, "users", userDocId, "transactions", tx.id),
+                cleanObjectForFirestore({ ...tx, category: reassignTo })
+              )
+            )
+          );
+        }
+      }
+
+      logUiAIAudit("delete", "categories", `ลบหมวดหมู่ "${existing.name}"`, id, existing, null);
+      return null;
+    } catch (err) {
+      console.error("Failed to delete category:", err);
+      return "ลบหมวดหมู่ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
+    }
+  };
+
   // Backup & Security integrations
   const handleResetAllData = async () => {
     if (!currentUser) return;
@@ -2260,6 +2474,10 @@ export default function App() {
                     expenseHistoryNames={expenseHistoryNames}
                     incomeHistoryNames={incomeHistoryNames}
                     currentUser={currentUser}
+                    categories={categories}
+                    onAddCategory={handleAddCategory}
+                    onUpdateCategory={handleUpdateCategory}
+                    onDeleteCategory={handleDeleteCategory}
                   />
                 )}
               </div>
@@ -2305,6 +2523,7 @@ export default function App() {
                   onEdit={handleEditTrigger}
                   wallets={wallets}
                   currentUser={currentUser}
+                  categories={categories}
                 />
               </div>
             </div>
@@ -2402,6 +2621,10 @@ export default function App() {
               setTheme={setTheme}
               accentColor={accentColor}
               setAccentColor={setAccentColor}
+              categories={categories}
+              onAddCategory={handleAddCategory}
+              onUpdateCategory={handleUpdateCategory}
+              onDeleteCategory={handleDeleteCategory}
             />
           </div>
         )}
@@ -2412,6 +2635,7 @@ export default function App() {
             <AISandboxView
               currentUser={currentUser}
               tokenSession={tokenSession}
+              categories={categories}
             />
           </div>
         )}

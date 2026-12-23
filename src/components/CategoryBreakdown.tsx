@@ -1,12 +1,14 @@
 import { useState } from "react";
-import { CATEGORIES, DEFAULT_CATEGORY_INFO, Transaction } from "../types";
+import { CustomCategory, Transaction } from "../types";
+import { resolveCategoryInfo } from "../lib/categories";
 import CategoryIcon from "./CategoryIcon";
 
 interface CategoryBreakdownProps {
   transactions: Transaction[];
+  categories?: CustomCategory[];
 }
 
-export default function CategoryBreakdown({ transactions }: CategoryBreakdownProps) {
+export default function CategoryBreakdown({ transactions, categories }: CategoryBreakdownProps) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
   // Filter to expenses only
@@ -22,7 +24,7 @@ export default function CategoryBreakdown({ transactions }: CategoryBreakdownPro
   // Convert to sorted list of objects
   const categoriesData = Object.entries(categoryTotalsMap)
     .map(([name, amount]) => {
-      const info = CATEGORIES[name] || DEFAULT_CATEGORY_INFO;
+      const info = resolveCategoryInfo(name, categories);
       const percentage = totalExpense > 0 ? (amount / totalExpense) * 100 : 0;
       return {
         name,
@@ -47,17 +49,18 @@ export default function CategoryBreakdown({ transactions }: CategoryBreakdownPro
     const strokeOffset = circumference - (accumulatedPercentage * circumference) / 100;
     accumulatedPercentage += percentage;
 
-    // Determine the color
-    // We map Tailwind backgrounds to nice hex code or simple CSS color
-    let hexColor = "#64748b"; // Slate
-    if (item.name === "อาหารและเครื่องดื่ม") hexColor = "#f59e0b"; // Amber
-    else if (item.name === "ช้อปปิ้งและของใช้") hexColor = "#3b82f6"; // Blue
-    else if (item.name === "การเดินทางและยานพาหนะ") hexColor = "#a855f7"; // Purple
-    else if (item.name === "ค่าสาธารณูปโภค") hexColor = "#06b6d4"; // Cyan
-    else if (item.name === "ความบันเทิง") hexColor = "#ec4899"; // Pink
-    else if (item.name === "สุขภาพและความงาม") hexColor = "#10b981"; // Emerald
-    else if (item.name === "ที่อยู่อาศัย") hexColor = "#f97316"; // Orange
-    else if (item.name === "เงินเดือนและรายได้") hexColor = "#22c55e"; // Green
+    // Determine the color from dynamic category hexColor with safe fallback
+    let hexColor = item.info.hexColor || "#64748b";
+    if (!item.info.hexColor) {
+      if (item.name === "อาหารและเครื่องดื่ม") hexColor = "#f59e0b";
+      else if (item.name === "ช้อปปิ้งและของใช้") hexColor = "#3b82f6";
+      else if (item.name === "การเดินทางและยานพาหนะ") hexColor = "#a855f7";
+      else if (item.name === "ค่าสาธารณูปโภค") hexColor = "#06b6d4";
+      else if (item.name === "ความบันเทิง") hexColor = "#ec4899";
+      else if (item.name === "สุขภาพและความงาม") hexColor = "#10b981";
+      else if (item.name === "ที่อยู่อาศัย") hexColor = "#f97316";
+      else if (item.name === "เงินเดือนและรายได้") hexColor = "#22c55e";
+    }
 
     return {
       ...item,

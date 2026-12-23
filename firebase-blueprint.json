@@ -163,7 +163,7 @@
     },
     {
       "name": "salary_daily_logs",
-      "description": "Daily attendance logs, OT hours, and work status per period",
+      "description": "Daily attendance logs, clock-in/clock-out times, holiday swaps, OT hours, and work status per period",
       "fields": {
         "logs": "array",
         "updatedAt": "string"
@@ -263,6 +263,23 @@
         "tokenName": "string",
         "userAgent": "string",
         "createdAt": "string"
+      }
+    },
+    {
+      "name": "categories",
+      "description": "User-managed transaction categories (add, rename, edit icon/color, delete)",
+      "fields": {
+        "id": "string",
+        "name": "string",
+        "color": "string",
+        "textColor": "string",
+        "borderColor": "string",
+        "hexColor": "string",
+        "icon": "string",
+        "sortOrder": "number",
+        "isDefault": "boolean",
+        "createdAt": "string",
+        "updatedAt": "string"
       }
     }
   ]

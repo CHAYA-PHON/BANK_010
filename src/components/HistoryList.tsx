@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { CATEGORIES, DEFAULT_CATEGORY_INFO, Transaction, TransactionType, Wallet } from "../types";
+import { CustomCategory, DEFAULT_CATEGORY_INFO, Transaction, TransactionType, Wallet } from "../types";
+import { buildCategoryMap } from "../lib/categories";
 import CategoryIcon from "./CategoryIcon";
 import ConfirmDialog from "./ConfirmDialog";
 import ActorBadge from "./ActorBadge";
@@ -12,9 +13,11 @@ interface HistoryListProps {
   onEdit: (tx: Transaction) => void;
   wallets: Wallet[];
   currentUser?: string;
+  categories?: CustomCategory[];
 }
 
-export default function HistoryList({ transactions, onDelete, onEdit, wallets, currentUser }: HistoryListProps) {
+export default function HistoryList({ transactions, onDelete, onEdit, wallets, currentUser, categories }: HistoryListProps) {
+  const categoryMap = buildCategoryMap(categories);
   const [search, setSearch] = useState("");
   const [filterType, setFilterType] = useState<"all" | TransactionType>("all");
   const [filterCategory, setFilterCategory] = useState<string>("all");
@@ -194,7 +197,7 @@ export default function HistoryList({ transactions, onDelete, onEdit, wallets, c
           </div>
         ) : (
           filteredTransactions.map((tx) => {
-            const catInfo = CATEGORIES[tx.category] || DEFAULT_CATEGORY_INFO;
+            const catInfo = categoryMap[tx.category] || DEFAULT_CATEGORY_INFO;
 
             // Resolve wallet display
             const srcWallet = wallets.find(w => w.id === tx.walletId);

@@ -236,6 +236,66 @@ export const DEFAULT_CATEGORY_INFO: CategoryInfo = {
   icon: "Grid",
 };
 
+export interface CustomCategory extends CategoryInfo {
+  id: string;
+  hexColor?: string;
+  sortOrder?: number;
+  isDefault?: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export const CATEGORY_COLOR_PRESETS: {
+  id: string;
+  label: string;
+  color: string;
+  textColor: string;
+  borderColor: string;
+  hexColor: string;
+}[] = [
+  { id: "amber", label: "เหลืองอำพัน", color: "bg-amber-100", textColor: "text-amber-700", borderColor: "border-amber-200", hexColor: "#f59e0b" },
+  { id: "blue", label: "น้ำเงิน", color: "bg-blue-100", textColor: "text-blue-700", borderColor: "border-blue-200", hexColor: "#3b82f6" },
+  { id: "purple", label: "ม่วง", color: "bg-purple-100", textColor: "text-purple-700", borderColor: "border-purple-200", hexColor: "#a855f7" },
+  { id: "cyan", label: "ฟ้าอมเขียว", color: "bg-cyan-100", textColor: "text-cyan-700", borderColor: "border-cyan-200", hexColor: "#06b6d4" },
+  { id: "pink", label: "ชมพู", color: "bg-pink-100", textColor: "text-pink-700", borderColor: "border-pink-200", hexColor: "#ec4899" },
+  { id: "emerald", label: "เขียวมรกต", color: "bg-emerald-100", textColor: "text-emerald-700", borderColor: "border-emerald-200", hexColor: "#10b981" },
+  { id: "orange", label: "ส้ม", color: "bg-orange-100", textColor: "text-orange-700", borderColor: "border-orange-200", hexColor: "#f97316" },
+  { id: "green", label: "เขียวสด", color: "bg-green-100", textColor: "text-green-700", borderColor: "border-green-200", hexColor: "#22c55e" },
+  { id: "rose", label: "แดงกุหลาบ", color: "bg-rose-100", textColor: "text-rose-700", borderColor: "border-rose-200", hexColor: "#f43f5e" },
+  { id: "indigo", label: "คราม", color: "bg-indigo-100", textColor: "text-indigo-700", borderColor: "border-indigo-200", hexColor: "#6366f1" },
+  { id: "teal", label: "เขียวอมฟ้า", color: "bg-teal-100", textColor: "text-teal-700", borderColor: "border-teal-200", hexColor: "#14b8a6" },
+  { id: "slate", label: "เทา", color: "bg-slate-100", textColor: "text-slate-700", borderColor: "border-slate-200", hexColor: "#64748b" },
+];
+
+export const CATEGORY_ICON_OPTIONS: { name: string; label: string }[] = [
+  { name: "Utensils", label: "อาหาร" },
+  { name: "Coffee", label: "กาแฟ" },
+  { name: "ShoppingBag", label: "ช้อปปิ้ง" },
+  { name: "Car", label: "เดินทาง" },
+  { name: "Droplet", label: "ค่าน้ำ" },
+  { name: "Zap", label: "ค่าไฟ" },
+  { name: "Wifi", label: "อินเทอร์เน็ต" },
+  { name: "Smartphone", label: "มือถือ" },
+  { name: "Tv", label: "บันเทิง" },
+  { name: "Gamepad2", label: "เกม" },
+  { name: "HeartPulse", label: "สุขภาพ" },
+  { name: "Home", label: "ที่อยู่อาศัย" },
+  { name: "Coins", label: "รายได้" },
+  { name: "Briefcase", label: "งาน" },
+  { name: "Landmark", label: "หนี้/ธนาคาร" },
+  { name: "CreditCard", label: "บัตรเครดิต" },
+  { name: "PiggyBank", label: "ออมเงิน" },
+  { name: "Plane", label: "ท่องเที่ยว" },
+  { name: "Gift", label: "ของขวัญ" },
+  { name: "BookOpen", label: "การศึกษา" },
+  { name: "Shirt", label: "เสื้อผ้า" },
+  { name: "PawPrint", label: "สัตว์เลี้ยง" },
+  { name: "Wrench", label: "ซ่อมบำรุง" },
+  { name: "Tag", label: "ป้ายกำกับ" },
+  { name: "Star", label: "พิเศษ" },
+  { name: "Grid", label: "อื่นๆ" },
+];
+
 export interface VehicleLog {
   id: string;
   date: string; // YYYY-MM-DD

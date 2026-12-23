@@ -7,7 +7,7 @@ import {
   ChevronDown, ChevronUp, RefreshCw, Sliders, Landmark, Wallet as WalletIcon,
   Printer, ArrowUpRight, Flag, CalendarCheck, UserCheck, Star, ShieldCheck,
   FileCheck, Repeat, Loader2, CreditCard, Coins, TrendingUp, TrendingDown,
-  BarChart3, Search, ArrowUp, ArrowDown, Utensils, Info
+  BarChart3, Search, ArrowUp, ArrowDown, Utensils, Info, LogIn, LogOut, X
 } from "lucide-react";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { db } from "../firebase";
@@ -105,7 +105,59 @@ export interface DailyAttendance {
   ot10Hours: number; // Holiday work 1.0 (8h)
   ot30Hours: number; // Holiday OT 3.0
   note?: string;
+  checkInTime?: string; // เวลาเข้างาน HH:mm
+  checkOutTime?: string; // เวลาเลิกงาน HH:mm
+  swappedWithDate?: string; // วันที่สลับวันหยุดด้วย YYYY-MM-DD
+  swapReason?: string; // เหตุผลการสลับวันหยุด
+  swappedFromStatus?: WorkStatus; // สถานะเดิมก่อนสลับ (สำหรับกดยกเลิกสลับ)
 }
+
+const getNowHHmm = () => {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+};
+
+const getTodayDateStr = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+};
+
+const formatShortThaiDate = (dateStr?: string) => {
+  if (!dateStr) return "";
+  const parts = dateStr.split("-");
+  if (parts.length !== 3) return dateStr;
+  const d = parseInt(parts[2], 10);
+  const m = parseInt(parts[1], 10) - 1;
+  const months = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+  return `${d} ${months[m] || parts[1]}`;
+};
+
+const calculateShiftDuration = (checkIn?: string, checkOut?: string): { minutes: number; label: string } | null => {
+  if (!checkIn || !checkOut) return null;
+  const [inH, inM] = checkIn.split(":").map(Number);
+  const [outH, outM] = checkOut.split(":").map(Number);
+  if ([inH, inM, outH, outM].some((n) => !Number.isFinite(n))) return null;
+  const start = inH * 60 + inM;
+  let end = outH * 60 + outM;
+  if (end < start) end += 24 * 60; // overnight / night shift
+  const minutes = end - start;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return {
+    minutes,
+    label: m > 0 ? `${h} ชม. ${m} น.` : `${h} ชม.`,
+  };
+};
+
+const STATUS_SHORT_LABELS: Record<WorkStatus, string> = {
+  work: "🟢 มาทำงาน",
+  off: "⚪️ วันหยุดประจำสัปดาห์",
+  public_holiday: "🚩 วันหยุดนักขัตฤกษ์",
+  shifted_holiday: "🔁 ปรับเลื่อนวันหยุด / ชดเชย",
+  personal_leave: "🟡 ลากิจ",
+  sick_leave: "🔵 ลาป่วย",
+  vacation_leave: "🟣 ลาพักร้อน",
+};
 
 export interface QuickSummaryData {
   workDaysInput: number;
@@ -630,6 +682,15 @@ export default function SalaryCalculatorManager({
   // Daily calendar attendance state
   const [useDailyLog, setUseDailyLog] = useState<boolean>(false);
   const [dailyLogs, setDailyLogs] = useState<DailyAttendance[]>([]);
+
+  // Quick Clock-in / Clock-out & Swap Holiday UI state
+  const [quickClockDate, setQuickClockDate] = useState<string>("");
+  const [attendanceFeedback, setAttendanceFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [isSwapModalOpen, setIsSwapModalOpen] = useState<boolean>(false);
+  const [swapHolidayDate, setSwapHolidayDate] = useState<string>("");
+  const [swapWorkDate, setSwapWorkDate] = useState<string>("");
+  const [swapReason, setSwapReason] = useState<string>("");
+  const [swapError, setSwapError] = useState<string | null>(null);
 
   // Custom Earnings & Custom Deductions List State (+KPI *ตักจับงานขาด, -KPI *ส่งงานเกิน, ฯลฯ)
   const [customEarnings, setCustomEarnings] = useState<CustomAdjustmentItem[]>([]);
@@ -1214,6 +1275,174 @@ export default function SalaryCalculatorManager({
       return () => clearTimeout(timer);
     }
   }, [dailyLogs, currentMonthStorageKey, selectedMonth, currentUser, isDecember, decemberPeriod]);
+
+  // Keep quick clock target date synced to today (if inside active period) or first row
+  useEffect(() => {
+    if (dailyLogs.length === 0) return;
+    const todayStr = getTodayDateStr();
+    const hasCurrent = dailyLogs.some((l) => l.dateStr === quickClockDate);
+    if (!hasCurrent) {
+      const todayRow = dailyLogs.find((l) => l.dateStr === todayStr);
+      setQuickClockDate(todayRow ? todayRow.dateStr : dailyLogs[0].dateStr);
+    }
+  }, [dailyLogs, quickClockDate]);
+
+  const updateDailyLogRow = (idx: number, patch: Partial<DailyAttendance>) => {
+    setDailyLogs((prev) =>
+      prev.map((row, i) => (i === idx ? { ...row, ...patch } : row))
+    );
+  };
+
+  const handleQuickClock = (mode: "in" | "out", targetDateStr?: string) => {
+    const dateKey = targetDateStr || quickClockDate;
+    const idx = dailyLogs.findIndex((l) => l.dateStr === dateKey);
+    if (idx === -1) {
+      setAttendanceFeedback({ type: "error", text: "ไม่พบวันที่เลือกในตารางงวดนี้" });
+      return;
+    }
+    const nowTime = getNowHHmm();
+    const row = dailyLogs[idx];
+    if (mode === "in") {
+      updateDailyLogRow(idx, { checkInTime: nowTime });
+      setAttendanceFeedback({
+        type: "success",
+        text: `ลงเวลาเข้างาน วันที่ ${row.day} เวลา ${nowTime} น. เรียบร้อยแล้ว`,
+      });
+    } else {
+      updateDailyLogRow(idx, { checkOutTime: nowTime });
+      const dur = calculateShiftDuration(row.checkInTime, nowTime);
+      setAttendanceFeedback({
+        type: "success",
+        text: dur
+          ? `ลงเวลาเลิกงาน วันที่ ${row.day} เวลา ${nowTime} น. (รวม ${dur.label})`
+          : `ลงเวลาเลิกงาน วันที่ ${row.day} เวลา ${nowTime} น. เรียบร้อยแล้ว`,
+      });
+    }
+  };
+
+  const openSwapHolidayModal = (clickedDateStr?: string) => {
+    setSwapError(null);
+    setSwapReason("");
+    const holidayCandidates = dailyLogs.filter(
+      (l) => l.status === "off" || l.status === "public_holiday" || l.status === "shifted_holiday"
+    );
+    const workCandidates = dailyLogs.filter((l) => l.status === "work");
+
+    const clickedRow = clickedDateStr ? dailyLogs.find((l) => l.dateStr === clickedDateStr) : undefined;
+    if (clickedRow) {
+      const isClickedHoliday =
+        clickedRow.status === "off" ||
+        clickedRow.status === "public_holiday" ||
+        clickedRow.status === "shifted_holiday";
+      if (isClickedHoliday) {
+        setSwapHolidayDate(clickedRow.dateStr);
+        setSwapWorkDate(
+          workCandidates.find((w) => w.dateStr !== clickedRow.dateStr)?.dateStr ||
+            dailyLogs.find((d) => d.dateStr !== clickedRow.dateStr)?.dateStr ||
+            ""
+        );
+      } else {
+        setSwapWorkDate(clickedRow.dateStr);
+        setSwapHolidayDate(
+          holidayCandidates.find((h) => h.dateStr !== clickedRow.dateStr)?.dateStr ||
+            dailyLogs.find((d) => d.dateStr !== clickedRow.dateStr)?.dateStr ||
+            ""
+        );
+      }
+    } else {
+      setSwapHolidayDate(holidayCandidates[0]?.dateStr || dailyLogs[0]?.dateStr || "");
+      setSwapWorkDate(
+        workCandidates[0]?.dateStr ||
+          dailyLogs.find((d) => d.dateStr !== holidayCandidates[0]?.dateStr)?.dateStr ||
+          ""
+      );
+    }
+    setIsSwapModalOpen(true);
+  };
+
+  const handleConfirmSwapHoliday = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSwapError(null);
+    if (!swapHolidayDate || !swapWorkDate) {
+      setSwapError("กรุณาเลือกทั้งวันหยุดเดิมและวันทำงานที่จะสลับให้ครบถ้วน");
+      return;
+    }
+    if (swapHolidayDate === swapWorkDate) {
+      setSwapError("กรุณาเลือกคนละวันที่กัน");
+      return;
+    }
+    const holRow = dailyLogs.find((l) => l.dateStr === swapHolidayDate);
+    const workRow = dailyLogs.find((l) => l.dateStr === swapWorkDate);
+    if (!holRow || !workRow) {
+      setSwapError("ไม่พบวันที่ที่เลือกในงวดนี้");
+      return;
+    }
+    const reasonText = swapReason.trim();
+    const holLabel = `สลับไปหยุด ${formatShortThaiDate(workRow.dateStr)}${reasonText ? ` (${reasonText})` : ""}`;
+    const workLabel = `หยุดชดเชยจาก ${formatShortThaiDate(holRow.dateStr)}${reasonText ? ` (${reasonText})` : ""}`;
+
+    setDailyLogs((prev) =>
+      prev.map((row) => {
+        if (row.dateStr === holRow.dateStr) {
+          return {
+            ...row,
+            swappedFromStatus: row.status,
+            status: "work" as WorkStatus,
+            swappedWithDate: workRow.dateStr,
+            swapReason: reasonText || undefined,
+            note: holLabel,
+          };
+        }
+        if (row.dateStr === workRow.dateStr) {
+          return {
+            ...row,
+            swappedFromStatus: row.status,
+            status: "shifted_holiday" as WorkStatus,
+            swappedWithDate: holRow.dateStr,
+            swapReason: reasonText || undefined,
+            note: workLabel,
+          };
+        }
+        return row;
+      })
+    );
+
+    setIsSwapModalOpen(false);
+    setAttendanceFeedback({
+      type: "success",
+      text: `สลับวันหยุดเรียบร้อย: ${formatShortThaiDate(holRow.dateStr)} (มาทำงาน) ⇄ ${formatShortThaiDate(workRow.dateStr)} (หยุดชดเชย)`,
+    });
+  };
+
+  const handleUndoSwapHoliday = (targetDateStr: string) => {
+    const target = dailyLogs.find((l) => l.dateStr === targetDateStr);
+    if (!target || !target.swappedWithDate) return;
+    const partnerDate = target.swappedWithDate;
+
+    setDailyLogs((prev) =>
+      prev.map((row) => {
+        if (row.dateStr === targetDateStr || row.dateStr === partnerDate) {
+          const restoredStatus: WorkStatus =
+            row.swappedFromStatus ||
+            (row.status === "shifted_holiday" ? "work" : "off");
+          return {
+            ...row,
+            status: restoredStatus,
+            swappedWithDate: undefined,
+            swapReason: undefined,
+            swappedFromStatus: undefined,
+            note: undefined,
+          };
+        }
+        return row;
+      })
+    );
+
+    setAttendanceFeedback({
+      type: "success",
+      text: `ยกเลิกการสลับวันหยุดระหว่าง ${formatShortThaiDate(targetDateStr)} และ ${formatShortThaiDate(partnerDate)} แล้ว`,
+    });
+  };
 
   // Re-calculate totals from daily logs automatically
   useEffect(() => {
@@ -3064,7 +3293,7 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
         <div className="bg-[#111827] border border-white/10 rounded-3xl p-6 shadow-xl space-y-4">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-white/10 pb-4">
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-base font-bold text-white flex items-center gap-2">
                   <Calendar className="w-5 h-5 text-emerald-400" />
                   <span>ตารางลงเวลาทำงาน & วันหยุด/การลาประจำวัน ({selectedMonth})</span>
@@ -3075,7 +3304,7 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                เลือกสถานะ มาทำงาน / วันหยุดประจำสัปดาห์ / วันหยุดนักขัตฤกษ์ / ปรับเลื่อนวันหยุด / ลากิจ / ลาป่วย / ลาพักร้อน
+                ลงเวลาเข้างาน / เลิกงาน สลับวันหยุด หรือเลือกสถานะ มาทำงาน / วันหยุด / ลากิจ / ลาป่วย / ลาพักร้อน
               </p>
             </div>
 
@@ -3083,6 +3312,9 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 rounded-lg">
                 ทำงาน/ได้ค่าเดินทาง: <strong>{workDaysInput} วัน</strong>
+              </span>
+              <span className="px-2.5 py-1 bg-cyan-500/10 border border-cyan-500/20 text-cyan-300 rounded-lg">
+                สลับวันหยุด: <strong>{shiftedHolidayCount} วัน</strong>
               </span>
               <span className="px-2.5 py-1 bg-yellow-500/10 border border-yellow-500/20 text-yellow-300 rounded-lg">
                 ลากิจ: <strong>{personalLeaveDays} วัน</strong>
@@ -3099,12 +3331,103 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
             </div>
           </div>
 
+          {/* Quick Clock-In / Clock-Out / Swap Holiday Bar */}
+          {dailyLogs.length > 0 && (
+            <div className="bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                  <Clock className="w-4 h-4 text-emerald-400" />
+                  ลงเวลาด่วน:
+                </span>
+                <select
+                  value={quickClockDate}
+                  onChange={(e) => setQuickClockDate(e.target.value)}
+                  className="bg-[#1e293b] border border-white/15 rounded-xl px-3 py-1.5 text-white text-xs font-bold focus:outline-hidden cursor-pointer"
+                >
+                  {dailyLogs.map((l) => (
+                    <option key={l.dateStr} value={l.dateStr}>
+                      วันที่ {l.day} ({formatShortThaiDate(l.dateStr)})
+                      {l.dateStr === getTodayDateStr() ? " • วันนี้" : ""}
+                    </option>
+                  ))}
+                </select>
+                {(() => {
+                  const sel = dailyLogs.find((l) => l.dateStr === quickClockDate);
+                  if (!sel || (!sel.checkInTime && !sel.checkOutTime)) return null;
+                  const dur = calculateShiftDuration(sel.checkInTime, sel.checkOutTime);
+                  return (
+                    <span className="text-[11px] text-slate-300 bg-black/25 border border-white/10 px-2.5 py-1 rounded-lg">
+                      เข้า <strong>{sel.checkInTime || "--:--"}</strong> • ออก{" "}
+                      <strong>{sel.checkOutTime || "--:--"}</strong>
+                      {dur ? <span className="text-emerald-300 ml-1">({dur.label})</span> : null}
+                    </span>
+                  );
+                })()}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleQuickClock("in")}
+                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  ลงเวลาเข้างาน
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleQuickClock("out")}
+                  className="px-3.5 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  ลงเวลาเลิกงาน
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openSwapHolidayModal()}
+                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm"
+                >
+                  <Repeat className="w-3.5 h-3.5" />
+                  เลือกสลับวันหยุด
+                </button>
+              </div>
+            </div>
+          )}
+
+          {attendanceFeedback && (
+            <div
+              role={attendanceFeedback.type === "error" ? "alert" : "status"}
+              className={`p-3 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 border ${
+                attendanceFeedback.type === "success"
+                  ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-200"
+                  : "bg-rose-500/15 border-rose-500/30 text-rose-200"
+              }`}
+            >
+              <span className="flex items-center gap-1.5">
+                {attendanceFeedback.type === "success" ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                )}
+                {attendanceFeedback.text}
+              </span>
+              <button
+                type="button"
+                onClick={() => setAttendanceFeedback(null)}
+                className="opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[750px]">
+            <table className="w-full text-left border-collapse min-w-[960px]">
               <thead>
                 <tr className="border-b border-white/10 text-[11px] text-slate-400 font-bold uppercase tracking-wider">
                   <th className="py-2.5 px-3">วันที่</th>
                   <th className="py-2.5 px-3">สถานะการทำงาน / ลา / วันหยุด</th>
+                  <th className="py-2.5 px-3">เวลาเข้า / เลิกงาน</th>
                   <th className="py-2.5 px-3">เข้ากะดึก</th>
                   <th className="py-2.5 px-3">OT 1.5 (ปกติ)</th>
                   <th className="py-2.5 px-3">OT 1.0 / OT 3.0 (วันหยุด)</th>
@@ -3121,45 +3444,156 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                   const totalOtHoursInDay = (log.ot10Hours || 0) + (log.ot15Hours || 0) + (log.ot30Hours || 0);
                   const workedOnHoliday = isHolidayOrOff && totalOtHoursInDay > 0;
                   const isNormalWork = log.status === "work";
+                  const shiftDuration = calculateShiftDuration(log.checkInTime, log.checkOutTime);
+                  const isToday = log.dateStr === getTodayDateStr();
 
                   return (
-                    <tr key={log.day} className={`hover:bg-white/5 transition-colors ${log.status === "public_holiday" ? "bg-rose-500/10" : log.status === "off" ? "bg-slate-800/30" : ""}`}>
-                      <td className="py-2 px-3 font-bold text-white flex items-center gap-2">
-                        <span>วันที่ {log.day}</span>
-                        {log.note && (
-                          <span className="text-[10px] px-1.5 py-0.5 bg-indigo-500/20 text-indigo-300 rounded border border-indigo-500/30">
-                            {log.note}
-                          </span>
-                        )}
+                    <tr
+                      key={log.day}
+                      className={`hover:bg-white/5 transition-colors ${
+                        log.status === "public_holiday"
+                          ? "bg-rose-500/10"
+                          : log.status === "shifted_holiday"
+                            ? "bg-indigo-500/10"
+                            : log.status === "off"
+                              ? "bg-slate-800/30"
+                              : isToday
+                                ? "bg-emerald-500/5"
+                                : ""
+                      }`}
+                    >
+                      <td className="py-2 px-3 font-bold text-white align-top">
+                        <div className="flex flex-col gap-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span>วันที่ {log.day}</span>
+                            {isToday && (
+                              <span className="text-[9px] px-1.5 py-0.5 bg-emerald-500/20 text-emerald-300 rounded border border-emerald-500/30">
+                                วันนี้
+                              </span>
+                            )}
+                          </div>
+                          {log.note && (
+                            <span className="text-[10px] px-1.5 py-0.5 bg-indigo-500/20 text-indigo-300 rounded border border-indigo-500/30 w-fit">
+                              {log.note}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
-                      <td className="py-2 px-3">
-                        <select
-                          value={log.status}
-                          onChange={(e) => {
-                            const updated = [...dailyLogs];
-                            updated[idx].status = e.target.value as WorkStatus;
-                            setDailyLogs(updated);
-                          }}
-                          className="bg-[#1e293b] border border-white/10 rounded-xl px-2.5 py-1.5 text-white font-bold text-xs focus:outline-hidden cursor-pointer"
-                        >
-                          <option value="work">🟢 มาทำงาน</option>
-                          <option value="off">⚪️ วันหยุดประจำสัปดาห์</option>
-                          <option value="public_holiday">🚩 วันหยุดนักขัตฤกษ์</option>
-                          <option value="shifted_holiday">🔁 ปรับเลื่อนวันหยุด / ชดเชย</option>
-                          <option value="personal_leave">🟡 ลากิจ</option>
-                          <option value="sick_leave">🔵 ลาป่วย</option>
-                          <option value="vacation_leave">🟣 ลาพักร้อน</option>
-                        </select>
+                      <td className="py-2 px-3 align-top">
+                        <div className="flex flex-col gap-1.5">
+                          <select
+                            value={log.status}
+                            onChange={(e) => {
+                              updateDailyLogRow(idx, { status: e.target.value as WorkStatus });
+                            }}
+                            className="bg-[#1e293b] border border-white/10 rounded-xl px-2.5 py-1.5 text-white font-bold text-xs focus:outline-hidden cursor-pointer"
+                          >
+                            <option value="work">🟢 มาทำงาน</option>
+                            <option value="off">⚪️ วันหยุดประจำสัปดาห์</option>
+                            <option value="public_holiday">🚩 วันหยุดนักขัตฤกษ์</option>
+                            <option value="shifted_holiday">🔁 ปรับเลื่อนวันหยุด / ชดเชย</option>
+                            <option value="personal_leave">🟡 ลากิจ</option>
+                            <option value="sick_leave">🔵 ลาป่วย</option>
+                            <option value="vacation_leave">🟣 ลาพักร้อน</option>
+                          </select>
+
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {log.swappedWithDate ? (
+                              <>
+                                <span className="text-[10px] px-1.5 py-0.5 bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 rounded-md font-semibold">
+                                  🔁 สลับกับ {formatShortThaiDate(log.swappedWithDate)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleUndoSwapHoliday(log.dateStr)}
+                                  className="text-[10px] px-1.5 py-0.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 rounded-md font-semibold cursor-pointer"
+                                >
+                                  ยกเลิกสลับ
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => openSwapHolidayModal(log.dateStr)}
+                                className="text-[10px] text-indigo-300 hover:text-white flex items-center gap-1 px-1.5 py-0.5 rounded-md hover:bg-indigo-500/20 transition-colors cursor-pointer w-fit"
+                              >
+                                <Repeat className="w-3 h-3" />
+                                สลับวันหยุด
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       </td>
 
-                      <td className="py-2 px-3">
+                      {/* Check-in / Check-out Time column */}
+                      <td className="py-2 px-3 align-top">
+                        <div className="flex flex-col gap-1.5 min-w-[165px]">
+                          <div className="flex items-center gap-1">
+                            <span className="text-[10px] font-bold text-emerald-300 w-7">เข้า:</span>
+                            <input
+                              type="time"
+                              value={log.checkInTime || ""}
+                              onChange={(e) => updateDailyLogRow(idx, { checkInTime: e.target.value || undefined })}
+                              aria-label={`เวลาเข้างานวันที่ ${log.day}`}
+                              className="px-1.5 py-1 bg-[#1e293b] border border-emerald-500/25 rounded-lg text-white font-semibold text-[11px] focus:outline-hidden focus:border-emerald-400 cursor-pointer"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleQuickClock("in", log.dateStr)}
+                              title="ลงเวลาเข้างานเป็นเวลาปัจจุบัน"
+                              className="px-1.5 py-1 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 rounded-lg text-[10px] font-bold cursor-pointer"
+                            >
+                              ตอนนี้
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <span className="text-[10px] font-bold text-amber-300 w-7">ออก:</span>
+                            <input
+                              type="time"
+                              value={log.checkOutTime || ""}
+                              onChange={(e) => updateDailyLogRow(idx, { checkOutTime: e.target.value || undefined })}
+                              aria-label={`เวลาเลิกงานวันที่ ${log.day}`}
+                              className="px-1.5 py-1 bg-[#1e293b] border border-amber-500/25 rounded-lg text-white font-semibold text-[11px] focus:outline-hidden focus:border-amber-400 cursor-pointer"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleQuickClock("out", log.dateStr)}
+                              title="ลงเวลาเลิกงานเป็นเวลาปัจจุบัน"
+                              className="px-1.5 py-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 rounded-lg text-[10px] font-bold cursor-pointer"
+                            >
+                              ตอนนี้
+                            </button>
+                          </div>
+                          {(shiftDuration || log.checkInTime || log.checkOutTime) && (
+                            <div className="flex items-center justify-between gap-1 text-[10px]">
+                              {shiftDuration ? (
+                                <span className="text-emerald-300 font-semibold">
+                                  รวม {shiftDuration.label}
+                                </span>
+                              ) : (
+                                <span className="text-slate-500">รอลงเวลาให้ครบ</span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateDailyLogRow(idx, { checkInTime: undefined, checkOutTime: undefined })
+                                }
+                                className="text-slate-500 hover:text-rose-400 cursor-pointer"
+                                title="ล้างเวลาเข้า-ออก"
+                              >
+                                ล้าง
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="py-2 px-3 align-top">
                         <button
                           type="button"
                           onClick={() => {
-                            const updated = [...dailyLogs];
-                            updated[idx].isNightShift = !updated[idx].isNightShift;
-                            setDailyLogs(updated);
+                            updateDailyLogRow(idx, { isNightShift: !log.isNightShift });
                           }}
                           className={`px-2.5 py-1 rounded-xl text-xs font-bold cursor-pointer transition-all ${
                             log.isNightShift
@@ -3171,23 +3605,21 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                         </button>
                       </td>
 
-                      <td className="py-2 px-3">
+                      <td className="py-2 px-3 align-top">
                         <input
                           type="number"
                           min="0"
                           step="0.5"
                           value={log.ot15Hours}
                           onChange={(e) => {
-                            const updated = [...dailyLogs];
-                            updated[idx].ot15Hours = Number(e.target.value);
-                            setDailyLogs(updated);
+                            updateDailyLogRow(idx, { ot15Hours: Number(e.target.value) });
                           }}
                           className="w-20 px-2 py-1 bg-[#1e293b] border border-white/10 rounded-lg text-white font-bold text-xs"
                         />
                         <span className="text-[10px] text-slate-400 ml-1">ชม.</span>
                       </td>
 
-                      <td className="py-2 px-3">
+                      <td className="py-2 px-3 align-top">
                         <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
                           <div className="flex items-center gap-1">
                             <span className="text-[10px] text-indigo-300 font-bold">1.0:</span>
@@ -3198,9 +3630,7 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                               placeholder="1.0"
                               value={log.ot10Hours || 0}
                               onChange={(e) => {
-                                const updated = [...dailyLogs];
-                                updated[idx].ot10Hours = Number(e.target.value);
-                                setDailyLogs(updated);
+                                updateDailyLogRow(idx, { ot10Hours: Number(e.target.value) });
                               }}
                               className="w-16 px-2 py-1 bg-[#1e293b] border border-indigo-500/30 rounded-lg text-indigo-200 font-bold text-xs focus:border-indigo-400"
                             />
@@ -3214,9 +3644,7 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                               placeholder="3.0"
                               value={log.ot30Hours || 0}
                               onChange={(e) => {
-                                const updated = [...dailyLogs];
-                                updated[idx].ot30Hours = Number(e.target.value);
-                                setDailyLogs(updated);
+                                updateDailyLogRow(idx, { ot30Hours: Number(e.target.value) });
                               }}
                               className="w-16 px-2 py-1 bg-[#1e293b] border border-rose-500/30 rounded-lg text-rose-200 font-bold text-xs focus:border-rose-400"
                             />
@@ -3224,7 +3652,7 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                         </div>
                       </td>
 
-                      <td className="py-2 px-3">
+                      <td className="py-2 px-3 align-top">
                         <div className="flex flex-wrap items-center gap-1">
                           {isNormalWork && (
                             <span className="px-2 py-0.5 bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 rounded-md text-[10px] font-bold">
@@ -3259,6 +3687,128 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
               </tbody>
             </table>
           </div>
+
+          {/* Swap Holiday Modal */}
+          {isSwapModalOpen && (
+            <div
+              className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+              onClick={() => setIsSwapModalOpen(false)}
+            >
+              <form
+                onSubmit={handleConfirmSwapHoliday}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-md bg-[#162032] border border-white/15 rounded-3xl p-5 shadow-2xl space-y-4"
+              >
+                <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                  <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                    <Repeat className="w-4 h-4 text-indigo-400" />
+                    เลือกสลับวันหยุด
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setIsSwapModalOpen(false)}
+                    className="p-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {swapError && (
+                  <div
+                    role="alert"
+                    className="p-2.5 bg-rose-500/15 border border-rose-500/30 rounded-xl text-rose-200 text-xs"
+                  >
+                    {swapError}
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">
+                      1. วันหยุดเดิม (เปลี่ยนเป็นมาทำงาน)
+                    </label>
+                    <select
+                      value={swapHolidayDate}
+                      onChange={(e) => {
+                        setSwapHolidayDate(e.target.value);
+                        setSwapError(null);
+                      }}
+                      className="w-full bg-[#1e293b] border border-white/15 rounded-xl px-3 py-2 text-white text-xs font-semibold focus:outline-hidden focus:border-indigo-400 cursor-pointer"
+                    >
+                      {dailyLogs.map((l) => (
+                        <option key={l.dateStr} value={l.dateStr}>
+                          วันที่ {l.day} ({formatShortThaiDate(l.dateStr)}) — {STATUS_SHORT_LABELS[l.status]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">
+                      2. วันทำงานเดิม (เปลี่ยนเป็นวันหยุดชดเชย)
+                    </label>
+                    <select
+                      value={swapWorkDate}
+                      onChange={(e) => {
+                        setSwapWorkDate(e.target.value);
+                        setSwapError(null);
+                      }}
+                      className="w-full bg-[#1e293b] border border-white/15 rounded-xl px-3 py-2 text-white text-xs font-semibold focus:outline-hidden focus:border-indigo-400 cursor-pointer"
+                    >
+                      {dailyLogs.map((l) => (
+                        <option key={l.dateStr} value={l.dateStr}>
+                          วันที่ {l.day} ({formatShortThaiDate(l.dateStr)}) — {STATUS_SHORT_LABELS[l.status]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">
+                      เหตุผล / หมายเหตุ (ไม่บังคับ)
+                    </label>
+                    <input
+                      type="text"
+                      value={swapReason}
+                      onChange={(e) => setSwapReason(e.target.value)}
+                      placeholder="เช่น ติดธุระส่วนตัว, แลกเวรกับทีม"
+                      maxLength={80}
+                      className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white placeholder-slate-500 text-xs focus:outline-hidden focus:border-indigo-400"
+                    />
+                  </div>
+
+                  {swapHolidayDate && swapWorkDate && swapHolidayDate !== swapWorkDate && (
+                    <div className="p-3 bg-indigo-500/10 border border-indigo-500/25 rounded-2xl text-[11px] text-indigo-200 space-y-1">
+                      <p className="font-bold text-indigo-300">ตัวอย่างผลลัพธ์หลังสลับ:</p>
+                      <p>
+                        • <strong>{formatShortThaiDate(swapHolidayDate)}</strong> → 🟢 มาทำงาน
+                      </p>
+                      <p>
+                        • <strong>{formatShortThaiDate(swapWorkDate)}</strong> → 🔁 ปรับเลื่อนวันหยุด / ชดเชย
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2 border-t border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setIsSwapModalOpen(false)}
+                    className="px-4 py-2 bg-white/10 hover:bg-white/15 text-slate-300 rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    ยกเลิก
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Repeat className="w-3.5 h-3.5" />
+                    ยืนยันสลับวันหยุด
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </div>
       )}
 

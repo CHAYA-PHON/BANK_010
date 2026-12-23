@@ -29,6 +29,7 @@ import {
   AISandboxTransaction,
   TransactionType,
   CATEGORIES,
+  CustomCategory,
 } from "../types";
 import ConfirmDialog from "./ConfirmDialog";
 import AIApiTester from "./AIApiTester";
@@ -40,15 +41,22 @@ interface AISandboxViewProps {
     tokenName: string;
   } | null;
   compact?: boolean;
+  categories?: CustomCategory[];
 }
-
-const CATEGORY_LIST = Object.keys(CATEGORIES);
 
 export default function AISandboxView({
   currentUser,
   tokenSession = null,
   compact = false,
+  categories,
 }: AISandboxViewProps) {
+  const categoryList = useMemo(
+    () =>
+      categories && categories.length > 0
+        ? categories.map((c) => c.name)
+        : Object.keys(CATEGORIES),
+    [categories]
+  );
   const userDocId = currentUser.toLowerCase().trim();
   const [items, setItems] = useState<AISandboxTransaction[]>([]);
   const [viewMode, setViewMode] = useState<"sandbox" | "api">("sandbox");
@@ -463,7 +471,7 @@ export default function AISandboxView({
               onChange={(e) => setCategory(e.target.value)}
               className="w-full px-3 py-2 bg-[#0f1625] border border-white/10 rounded-xl text-white text-xs focus:outline-hidden focus:border-amber-400"
             >
-              {CATEGORY_LIST.map((cat) => (
+              {categoryList.map((cat) => (
                 <option key={cat} value={cat}>
                   {cat}
                 </option>

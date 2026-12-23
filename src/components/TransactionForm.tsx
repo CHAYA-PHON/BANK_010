@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo, FormEvent } from "react";
-import { CATEGORIES, DEBT_CATEGORIES, Transaction, TransactionType, Wallet, Debt, PaymentCycleType } from "../types";
-import { Plus, Check, ImageIcon, X, HelpCircle, Calendar, DollarSign, Edit, ArrowRightLeft, Calculator, Delete, AlertTriangle } from "lucide-react";
+import { CATEGORIES, DEBT_CATEGORIES, Transaction, TransactionType, Wallet, Debt, PaymentCycleType, CustomCategory } from "../types";
+import { Plus, Check, ImageIcon, X, HelpCircle, Calendar, DollarSign, Edit, ArrowRightLeft, Calculator, Delete, AlertTriangle, Settings2 } from "lucide-react";
 import ConfirmDialog from "./ConfirmDialog";
+import CategoryManager from "./CategoryManager";
 
 interface TransactionFormProps {
   initialData?: Partial<Transaction> | null;
@@ -15,6 +16,31 @@ interface TransactionFormProps {
   expenseHistoryNames?: string[];
   incomeHistoryNames?: string[];
   currentUser?: string;
+  categories?: CustomCategory[];
+  onAddCategory?: (data: {
+    name: string;
+    icon: string;
+    color: string;
+    textColor: string;
+    borderColor: string;
+    hexColor: string;
+  }) => Promise<string | null> | string | null;
+  onUpdateCategory?: (
+    id: string,
+    data: {
+      name: string;
+      icon: string;
+      color: string;
+      textColor: string;
+      borderColor: string;
+      hexColor: string;
+    },
+    renameTransactions: boolean
+  ) => Promise<string | null> | string | null;
+  onDeleteCategory?: (
+    id: string,
+    reassignTo?: string
+  ) => Promise<string | null> | string | null;
 }
 
 export default function TransactionForm({
@@ -29,6 +55,10 @@ export default function TransactionForm({
   expenseHistoryNames = [],
   incomeHistoryNames = [],
   currentUser,
+  categories,
+  onAddCategory,
+  onUpdateCategory,
+  onDeleteCategory,
 }: TransactionFormProps) {
   const [type, setType] = useState<TransactionType | "debt">("expense");
   const [amount, setAmount] = useState<string>("");
@@ -81,6 +111,22 @@ export default function TransactionForm({
     confirmLabel: string;
     onConfirm: () => void;
   } | null>(null);
+  const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+
+  const availableCategoryNames = useMemo(() => {
+    const base =
+      categories && categories.length > 0
+        ? categories.map((c) => c.name)
+        : Object.keys(CATEGORIES);
+    if (category && category !== "โอนเงินระหว่างกระเป๋า" && !base.includes(category)) {
+      return [...base, category];
+    }
+    return base;
+  }, [categories, category]);
+
+  const canManageCategories = Boolean(
+    categories && onAddCategory && onUpdateCategory && onDeleteCategory
+  );
 
   const lenderHistory = useMemo(() => {
     const set = new Set<string>();
@@ -629,9 +675,17 @@ export default function TransactionForm({
     setFormError(null);
     setFormSuccess(null);
     if (newType === "income") {
-      setCategory("เงินเดือนและรายได้");
+      setCategory(
+        availableCategoryNames.includes("เงินเดือนและรายได้")
+          ? "เงินเดือนและรายได้"
+          : availableCategoryNames[0] || "อื่นๆ"
+      );
     } else if (newType === "expense") {
-      setCategory("อาหารและเครื่องดื่ม");
+      setCategory(
+        availableCategoryNames.includes("อาหารและเครื่องดื่ม")
+          ? "อาหารและเครื่องดื่ม"
+          : availableCategoryNames[0] || "อื่นๆ"
+      );
     } else {
       setCategory("โอนเงินระหว่างกระเป๋า");
       if ((!toWalletId || toWalletId === walletId) && wallets.length > 1) {
@@ -642,6 +696,7 @@ export default function TransactionForm({
   };
 
   return (
+    <>
     <form id="transaction-form" onSubmit={handleSubmit} className="bg-white/5 backdrop-blur-md border border-white/10 rounded-3xl p-6 shadow-lg">
       <div className="flex items-center justify-between mb-4 border-b border-white/10 pb-3">
         <h3 className="font-semibold text-white text-base flex items-center gap-2">
@@ -1437,13 +1492,25 @@ export default function TransactionForm({
         {/* Category list (Hidden during transfer and debt) */}
         {type !== "transfer" && type !== "debt" && (
           <div>
-            <label className="block text-xs font-semibold text-slate-400 mb-1">หมวดหมู่</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-semibold text-slate-400">หมวดหมู่</label>
+              {canManageCategories && (
+                <button
+                  type="button"
+                  onClick={() => setIsCategoryModalOpen(true)}
+                  className="text-[10px] font-bold text-indigo-300 hover:text-white bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 px-2 py-0.5 rounded-lg flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Settings2 className="w-3 h-3" />
+                  จัดการหมวดหมู่
+                </button>
+              )}
+            </div>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               className="w-full px-3 py-2 bg-[#1e293b] border border-white/10 rounded-xl text-white focus:outline-hidden focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-sm cursor-pointer"
             >
-              {Object.keys(CATEGORIES).map((catName) => (
+              {availableCategoryNames.map((catName) => (
                 <option key={catName} value={catName} className="bg-[#1e293b] text-white">
                   {catName}
                 </option>
@@ -1828,5 +1895,46 @@ export default function TransactionForm({
         onCancel={() => setPendingConfirm(null)}
       />
     </form>
+
+    {isCategoryModalOpen && canManageCategories && (
+      <div
+        className="fixed inset-0 z-[90] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+        onClick={() => setIsCategoryModalOpen(false)}
+      >
+        <div
+          className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-[#121826] border border-white/15 rounded-3xl p-5 shadow-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <CategoryManager
+            compact
+            categories={categories!}
+            onAddCategory={onAddCategory!}
+            onUpdateCategory={async (id, data, renameTxs) => {
+              const oldCat = categories!.find((c) => c.id === id);
+              const err = await onUpdateCategory!(id, data, renameTxs);
+              if (!err && oldCat && category === oldCat.name && data.name.trim() !== oldCat.name) {
+                setCategory(data.name.trim());
+              }
+              return err;
+            }}
+            onDeleteCategory={async (id, reassignTo) => {
+              const oldCat = categories!.find((c) => c.id === id);
+              const err = await onDeleteCategory!(id, reassignTo);
+              if (!err && oldCat && category === oldCat.name) {
+                const nextFallback =
+                  reassignTo ||
+                  categories!.find((c) => c.id !== id && c.name === "อื่นๆ")?.name ||
+                  categories!.find((c) => c.id !== id)?.name ||
+                  "อื่นๆ";
+                setCategory(nextFallback);
+              }
+              return err;
+            }}
+            onClose={() => setIsCategoryModalOpen(false)}
+          />
+        </div>
+      </div>
+    )}
+    </>
   );
 }

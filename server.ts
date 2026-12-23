@@ -1892,14 +1892,39 @@ app.get(
   ["/api/external/catalog", "/api/external/info"],
   authenticateExternalAIToken,
   requirePermission("read_api_catalog"),
-  (req: AuthenticatedRequest, res) => {
+  async (req: AuthenticatedRequest, res) => {
   const ctx = req.aiContext!;
+  let categoriesList = SAFE_CATEGORIES;
+  try {
+    const db = getServerDb();
+    const catSnap = await getDocs(collection(db, "users", ctx.userDocId, "categories"));
+    const customNames: { name: string; sortOrder: number }[] = [];
+    catSnap.forEach((d) => {
+      const data = d.data() as any;
+      if (typeof data?.name === "string" && data.name.trim()) {
+        customNames.push({
+          name: data.name.trim(),
+          sortOrder: Number.isFinite(Number(data.sortOrder)) ? Number(data.sortOrder) : 9999,
+        });
+      }
+    });
+    if (customNames.length > 0) {
+      customNames.sort((a, b) => a.sortOrder - b.sortOrder);
+      const unique = Array.from(new Set(customNames.map((c) => c.name)));
+      if (!unique.includes("โอนเงินระหว่างกระเป๋า")) {
+        unique.push("โอนเงินระหว่างกระเป๋า");
+      }
+      categoriesList = unique;
+    }
+  } catch (err) {
+    console.warn("[Catalog] Failed to read custom categories, using defaults:", err);
+  }
   res.json({
     success: true,
     data: {
       tokenName: ctx.tokenName,
       permissions: ctx.permissions,
-      categories: SAFE_CATEGORIES,
+      categories: categoriesList,
       sandboxEnabled: ctx.permissions.includes("use_sandbox"),
       restrictedAreas: ["settings", "password", "pin", "ai_tokens", "line_credentials"],
       acceptedTokenMethods: [
