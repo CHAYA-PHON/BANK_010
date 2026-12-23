@@ -8,6 +8,7 @@ import MonthlyReport from "./MonthlyReport";
 import AITokenManager from "./AITokenManager";
 import AccessLogPanel from "./AccessLogPanel";
 import { formatActorText } from "../lib/provenance";
+import { getApiUrl } from "../lib/api";
 import { doc, setDoc } from "firebase/firestore";
 import { db } from "../firebase";
 
@@ -49,8 +50,10 @@ export default function SettingsScreen({
   setAccentColor = () => {},
 }: SettingsScreenProps) {
   const [activeSubTab, setActiveSubTab] = useState<"report" | "settings">(initialSubTab);
+  const [currentPin, setCurrentPin] = useState("");
   const [newPin, setNewPin] = useState("");
   const [newPinConfirm, setNewPinConfirm] = useState("");
+  const [isChangingPin, setIsChangingPin] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [isPinMode, setIsPinMode] = useState(true);
   
@@ -188,8 +191,13 @@ export default function SettingsScreen({
     e.preventDefault();
     setPinStatus({ success: "", error: "" });
 
+    if (!currentPin || currentPin.length < 5 || currentPin.length > 6 || isNaN(Number(currentPin))) {
+      setPinStatus({ success: "", error: "กรุณากรอกรหัส PIN เดิม (ตัวเลข 5-6 หลัก) เพื่อยืนยันก่อนเปลี่ยน" });
+      return;
+    }
+
     if (newPin.length < 5 || newPin.length > 6 || isNaN(Number(newPin))) {
-      setPinStatus({ success: "", error: "รหัส PIN ต้องเป็นตัวเลข 5-6 หลัก" });
+      setPinStatus({ success: "", error: "รหัส PIN ใหม่ต้องเป็นตัวเลข 5-6 หลัก" });
       return;
     }
 
@@ -198,18 +206,54 @@ export default function SettingsScreen({
       return;
     }
 
+    setIsChangingPin(true);
     try {
       if (currentUser) {
-        const userDocRef = doc(db, "users", currentUser.toLowerCase().trim());
-        await setDoc(userDocRef, { pin: newPin }, { merge: true });
+        const endpoint = "/api/ai-tokens/change-pin";
+        const host = typeof window !== "undefined" ? window.location.hostname : "";
+        const isHostedWithBackend =
+          host === "localhost" ||
+          host === "127.0.0.1" ||
+          host.endsWith(".run.app") ||
+          host.endsWith(".vercel.app");
+        const targetUrl = isHostedWithBackend ? endpoint : getApiUrl(endpoint);
+
+        const res = await fetch(targetUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            userDocId: currentUser.toLowerCase().trim(),
+            currentPin: currentPin.trim(),
+            newPin: newPin.trim(),
+          }),
+        });
+        const json = await res.json().catch(() => null);
+        if (!res.ok || !json?.success) {
+          setPinStatus({ success: "", error: json?.error || "ไม่สามารถเปลี่ยนรหัส PIN ได้ กรุณาตรวจสอบ PIN เดิม" });
+          return;
+        }
+        const reenc = Number(json?.data?.reencryptedCount || 0);
+        const skipped = Number(json?.data?.skippedCount || 0);
+        const extra =
+          reenc > 0
+            ? ` (อัปเดต AI Token ที่เข้ารหัสไว้ ${reenc} รายการแล้ว${skipped > 0 ? `, ข้าม ${skipped} รายการ` : ""})`
+            : skipped > 0
+            ? ` (มี ${skipped} Token ที่ไม่สามารถอัปเดตได้ กรุณาสร้างใหม่หากต้องการดูซ้ำ)`
+            : "";
+        localStorage.setItem("app_security_pin", newPin);
+        setPinStatus({ success: `เปลี่ยนรหัส PIN สำเร็จแล้ว!${extra}`, error: "" });
+      } else {
+        localStorage.setItem("app_security_pin", newPin);
+        setPinStatus({ success: "เปลี่ยนรหัส PIN สำเร็จแล้ว!", error: "" });
       }
-      localStorage.setItem("app_security_pin", newPin);
-      setPinStatus({ success: "เปลี่ยนรหัส PIN สำเร็จแล้ว!", error: "" });
+      setCurrentPin("");
       setNewPin("");
       setNewPinConfirm("");
     } catch (err) {
-      console.error("Error updating PIN in Firestore:", err);
+      console.error("Error updating PIN:", err);
       setPinStatus({ success: "", error: "ไม่สามารถเปลี่ยนรหัส PIN บนคลาวด์ได้ กรุณาลองใหม่อีกครั้ง" });
+    } finally {
+      setIsChangingPin(false);
     }
   };
 
@@ -444,11 +488,27 @@ export default function SettingsScreen({
 
           {isPinMode ? (
             <form onSubmit={handlePinChange} className="space-y-4">
+              <div>
+                <label className="block text-[10px] text-slate-400 font-bold uppercase mb-1">
+                  PIN เดิม (ยืนยันก่อนเปลี่ยนและอัปเดต AI Token อัตโนมัติ)
+                </label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={currentPin}
+                  onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ""))}
+                  placeholder="กรอก PIN ปัจจุบัน"
+                  className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-white text-xs placeholder-slate-500 focus:outline-hidden"
+                  required
+                />
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] text-slate-400 font-bold uppercase mb-1">PIN ใหม่ (5-6 หลัก)</label>
                   <input
                     type="password"
+                    inputMode="numeric"
                     maxLength={6}
                     value={newPin}
                     onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))}
@@ -461,6 +521,7 @@ export default function SettingsScreen({
                   <label className="block text-[10px] text-slate-400 font-bold uppercase mb-1">ยืนยัน PIN อีกครั้ง</label>
                   <input
                     type="password"
+                    inputMode="numeric"
                     maxLength={6}
                     value={newPinConfirm}
                     onChange={(e) => setNewPinConfirm(e.target.value.replace(/\D/g, ""))}
@@ -476,10 +537,11 @@ export default function SettingsScreen({
 
               <button
                 type="submit"
-                className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                disabled={isChangingPin}
+                className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
-                บันทึก PIN ใหม่
+                {isChangingPin ? "กำลังบันทึกและอัปเดต Token..." : "บันทึก PIN ใหม่"}
               </button>
             </form>
           ) : (

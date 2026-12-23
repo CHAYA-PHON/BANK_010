@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, FormEvent } from "react";
 import { CATEGORIES, DEBT_CATEGORIES, Transaction, TransactionType, Wallet, Debt, PaymentCycleType } from "../types";
-import { Plus, Check, ImageIcon, X, HelpCircle, Calendar, DollarSign, Edit, ArrowRightLeft, Calculator, Delete } from "lucide-react";
+import { Plus, Check, ImageIcon, X, HelpCircle, Calendar, DollarSign, Edit, ArrowRightLeft, Calculator, Delete, AlertTriangle } from "lucide-react";
+import ConfirmDialog from "./ConfirmDialog";
 
 interface TransactionFormProps {
   initialData?: Partial<Transaction> | null;
@@ -70,6 +71,16 @@ export default function TransactionForm({
   const [showCalculator, setShowCalculator] = useState<boolean>(false);
   const [calcExpression, setCalcExpression] = useState<string>("");
   const [calcResult, setCalcResult] = useState<string>("");
+
+  // Inline feedback & in-app confirmation modal (replaces iframe-blocked alert/confirm)
+  const [formError, setFormError] = useState<string | null>(null);
+  const [formSuccess, setFormSuccess] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
 
   const lenderHistory = useMemo(() => {
     const set = new Set<string>();
@@ -409,34 +420,115 @@ export default function TransactionForm({
     syncDebtAndInterestAmounts(selectedDebtIds, updatedAllocations);
   };
 
+  const commitTransactionSave = (
+    txType: TransactionType,
+    parsedAmount: number
+  ) => {
+    let finalMerchantName = merchantName.trim();
+    let finalCategory = category;
+
+    if (txType !== "transfer" && !finalMerchantName) {
+      finalMerchantName = category;
+    }
+
+    if (txType === "transfer") {
+      const fromWName = wallets.find((w) => w.id === walletId)?.name || "ต้นทาง";
+      const toWName = wallets.find((w) => w.id === toWalletId)?.name || "ปลายทาง";
+      finalMerchantName = `โอนเงินจาก ${fromWName} ไปยัง ${toWName}`;
+      finalCategory = "โอนเงินระหว่างกระเป๋า";
+    }
+
+    const pAmt = parseFloat(principalAmount);
+    const iAmt = parseFloat(interestAmount);
+    const hasPrincipal = !isNaN(pAmt) && pAmt >= 0;
+    const hasInterest = !isNaN(iAmt) && iAmt >= 0;
+
+    const debtPaymentsBreakdown =
+      finalCategory === "ชำระหนี้" && selectedDebtIds.length > 0
+        ? selectedDebtIds
+            .map((id) => {
+              const d = debts.find((item) => item.id === id);
+              const allocatedVal = parseFloat(debtAllocations[id]);
+              const paidAmt =
+                !isNaN(allocatedVal) && allocatedVal > 0
+                  ? allocatedVal
+                  : d?.remainingAmount || 0;
+              return {
+                debtId: id,
+                amount: paidAmt,
+                principalAmount: hasPrincipal ? pAmt : undefined,
+                interestAmount: hasInterest ? iAmt : undefined,
+              };
+            })
+            .filter((b) => b.amount > 0)
+        : undefined;
+
+    onSave({
+      type: txType,
+      amount: parsedAmount,
+      category: finalCategory,
+      merchantName: finalMerchantName,
+      date,
+      time: time || undefined,
+      note: note.trim() || undefined,
+      imageUrl: imageUrl || undefined,
+      walletId: walletId || undefined,
+      toWalletId: txType === "transfer" ? toWalletId : undefined,
+      debtId:
+        finalCategory === "ชำระหนี้" && selectedDebtIds.length > 0
+          ? selectedDebtIds[0]
+          : selectedDebtId || undefined,
+      principalAmount: finalCategory === "ชำระหนี้" && hasPrincipal ? pAmt : undefined,
+      interestAmount: finalCategory === "ชำระหนี้" && hasInterest ? iAmt : undefined,
+      debtPaymentsBreakdown,
+    });
+
+    setFormError(null);
+    if (!initialData) {
+      setAmount("");
+      setMerchantName("");
+      setNote("");
+      setSelectedDebtId("");
+      setSelectedDebtIds([]);
+      setDebtAllocations({});
+      setPrincipalAmount("");
+      setInterestAmount("");
+    }
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    setFormError(null);
+    setFormSuccess(null);
 
-    if (!amount || parseFloat(amount) <= 0) {
-      alert("กรุณาระบุจำนวนเงินที่มากกว่า 0");
+    const parsedAmount = parseFloat(amount);
+    if (!amount || isNaN(parsedAmount) || parsedAmount <= 0) {
+      setFormError("กรุณาระบุจำนวนเงินที่มากกว่า 0");
       return;
     }
 
     // Debt creation branch
     if (type === "debt") {
       if (!creditorDebtorName.trim()) {
-        alert("กรุณาระบุชื่อเจ้าหนี้ หรือ ลูกหนี้");
+        setFormError("กรุณาระบุชื่อเจ้าหนี้ หรือ ลูกหนี้");
         return;
       }
-      const debtAmount = parseFloat(amount);
+      const debtAmount = parsedAmount;
       if (isNaN(debtAmount) || debtAmount <= 0) {
-        alert("กรุณาระบุจำนวนเงินกู้ยืมที่มากกว่า 0");
+        setFormError("กรุณาระบุจำนวนเงินกู้ยืมที่มากกว่า 0");
         return;
       }
       if (linkToWallet && !walletId) {
-        alert("กรุณาเลือกกระเป๋าเงินเพื่อผูกรายการ");
+        setFormError("กรุณาเลือกกระเป๋าเงินเพื่อผูกรายการ");
         return;
       }
 
       if (linkToWallet && debtType === "lent" && walletBalances) {
-        const balance = walletBalances[walletId] ?? 0;
-        if (balance < debtAmount) {
-          alert(`⚠️ ไม่สามารถให้กู้ยืมได้เนื่องจาก "ยอดคงเหลือในกระเป๋าไม่เพียงพอ"!\n\nยอดเงินปัจจุบัน: ฿${balance.toLocaleString()}\nยอดที่ต้องการให้กู้ยืม: ฿${debtAmount.toLocaleString()}`);
+        const balance = Math.round(((walletBalances[walletId] ?? 0) + Number.EPSILON) * 100) / 100;
+        if (Math.round(debtAmount * 100) > Math.round(balance * 100)) {
+          setFormError(
+            `ไม่สามารถให้กู้ยืมได้เนื่องจากยอดคงเหลือในกระเป๋าไม่เพียงพอ (คงเหลือ ฿${balance.toLocaleString("th-TH", { minimumFractionDigits: 2 })}, ต้องการให้กู้ ฿${debtAmount.toLocaleString("th-TH", { minimumFractionDigits: 2 })})`
+          );
           return;
         }
       }
@@ -472,7 +564,7 @@ export default function TransactionForm({
           minimumMonthlyPayment: parseFloat(minimumMonthlyPayment) || undefined,
         };
         await onAddDebt(newDebt, linkToWallet ? walletId : undefined);
-        alert(`บันทึกสร้างรายการหนี้สิน "${primaryName}" เรียบร้อยแล้ว!`);
+        setFormSuccess(`บันทึกสร้างรายการหนี้สิน "${primaryName}" เรียบร้อยแล้ว`);
         setCreditorDebtorName("");
         setAmount("");
         setNote("");
@@ -482,127 +574,70 @@ export default function TransactionForm({
       return;
     }
 
-    if (type === "transfer" && walletId === toWalletId) {
-      alert("บัญชีต้นทางและปลายทางต้องไม่ซ้ำกัน");
-      return;
+    if (type === "transfer") {
+      if (!walletId || !toWalletId) {
+        setFormError("กรุณาเลือกกระเป๋าต้นทางและกระเป๋าปลายทางให้ครบถ้วน");
+        return;
+      }
+      if (walletId === toWalletId) {
+        setFormError("บัญชีต้นทางและปลายทางต้องไม่ซ้ำกัน");
+        return;
+      }
     }
     if (!date) {
-      alert("กรุณาระบุวันที่ทำรายการ");
+      setFormError("กรุณาระบุวันที่ทำรายการ");
       return;
     }
 
-    const parsedAmount = parseFloat(amount);
-    
-    // Negative balance protection check
+    // Negative balance protection check (rounded to satang to avoid float precision bugs like 37.69 + 0.23)
     if (walletBalances && (type === "expense" || type === "transfer")) {
       const currentBalance = walletBalances[walletId] || 0;
       let availableBalance = currentBalance;
-      
-      // If we are editing, we can offset by the original transaction's amount if it was on the same wallet
+
       if (isEditMode && initialData && initialData.walletId === walletId) {
         if (initialData.type === "expense" || initialData.type === "transfer") {
           availableBalance += initialData.amount || 0;
         }
       }
-      
-      if (parsedAmount > availableBalance) {
-        const targetWName = wallets.find(w => w.id === walletId)?.name || "กระเป๋าเงิน";
-        const projected = availableBalance - parsedAmount;
-        const confirmSave = confirm(
-          `⚠️ แจ้งเตือนยอดคงเหลือในกระเป๋าตังไม่เพียงพอ!\n\n` +
-          `• กระเป๋าตัง: ${targetWName}\n` +
-          `• ยอดคงเหลือปัจจุบัน: ฿${availableBalance.toLocaleString("th-TH", { minimumFractionDigits: 2 })}\n` +
-          `• จำนวนเงินที่ต้องการตัดออก: ฿${parsedAmount.toLocaleString("th-TH", { minimumFractionDigits: 2 })}\n` +
-          `• ยอดคงเหลือจะติดลบเป็น: ฿${projected.toLocaleString("th-TH", { minimumFractionDigits: 2 })}\n\n` +
-          `คุณต้องการยืนยันการบันทึกรายการนี้ใช่หรือไม่? (สามารถเปลี่ยนกระเป๋าตังอื่น หรือปรับยอดเงินเริ่มต้นภายหลังได้)`
-        );
-        if (!confirmSave) {
-          return;
-        }
+
+      const roundedAvailable = Math.round((availableBalance + Number.EPSILON) * 100) / 100;
+      const roundedAmount = Math.round((parsedAmount + Number.EPSILON) * 100) / 100;
+
+      if (Math.round(roundedAmount * 100) > Math.round(roundedAvailable * 100)) {
+        const targetWName = wallets.find((w) => w.id === walletId)?.name || "กระเป๋าเงิน";
+        const projected = Math.round((roundedAvailable - roundedAmount) * 100) / 100;
+        setPendingConfirm({
+          title: "ยอดคงเหลือในกระเป๋าไม่เพียงพอ",
+          message:
+            `• กระเป๋าตัง: ${targetWName}\n` +
+            `• ยอดคงเหลือปัจจุบัน: ฿${roundedAvailable.toLocaleString("th-TH", { minimumFractionDigits: 2 })}\n` +
+            `• จำนวนเงินที่ต้องการตัดออก: ฿${roundedAmount.toLocaleString("th-TH", { minimumFractionDigits: 2 })}\n` +
+            `• ยอดคงเหลือจะติดลบเป็น: ฿${projected.toLocaleString("th-TH", { minimumFractionDigits: 2 })}\n\n` +
+            `คุณต้องการยืนยันการบันทึกรายการนี้ใช่หรือไม่?`,
+          confirmLabel: "ยืนยันบันทึกรายการ",
+          onConfirm: () => commitTransactionSave(type, roundedAmount),
+        });
+        return;
       }
     }
 
-    let finalMerchantName = merchantName.trim();
-    let finalCategory = category;
-
-    if (type !== "transfer" && !finalMerchantName) {
-      finalMerchantName = category;
-    }
-
-    if (type === "transfer") {
-      const fromWName = wallets.find(w => w.id === walletId)?.name || "ต้นทาง";
-      const toWName = wallets.find(w => w.id === toWalletId)?.name || "ปลายทาง";
-      finalMerchantName = `โอนเงินจาก ${fromWName} ไปยัง ${toWName}`;
-      finalCategory = "โอนเงินระหว่างกระเป๋า";
-    }
-
-    const pAmt = parseFloat(principalAmount);
-    const iAmt = parseFloat(interestAmount);
-    const hasPrincipal = !isNaN(pAmt) && pAmt >= 0;
-    const hasInterest = !isNaN(iAmt) && iAmt >= 0;
-
-    const debtPaymentsBreakdown =
-      finalCategory === "ชำระหนี้" && selectedDebtIds.length > 0
-        ? selectedDebtIds
-            .map((id) => {
-              const d = debts.find((item) => item.id === id);
-              const allocatedVal = parseFloat(debtAllocations[id]);
-              const paidAmt =
-                !isNaN(allocatedVal) && allocatedVal > 0
-                  ? allocatedVal
-                  : d?.remainingAmount || 0;
-              return {
-                debtId: id,
-                amount: paidAmt,
-                principalAmount: hasPrincipal ? pAmt : undefined,
-                interestAmount: hasInterest ? iAmt : undefined,
-              };
-            })
-            .filter((b) => b.amount > 0)
-        : undefined;
-
-    onSave({
-      type,
-      amount: parseFloat(amount),
-      category: finalCategory,
-      merchantName: finalMerchantName,
-      date,
-      time: time || undefined,
-      note: note.trim() || undefined,
-      imageUrl: imageUrl || undefined,
-      walletId: walletId || undefined,
-      toWalletId: type === "transfer" ? toWalletId : undefined,
-      debtId:
-        finalCategory === "ชำระหนี้" && selectedDebtIds.length > 0
-          ? selectedDebtIds[0]
-          : selectedDebtId || undefined,
-      principalAmount: finalCategory === "ชำระหนี้" && hasPrincipal ? pAmt : undefined,
-      interestAmount: finalCategory === "ชำระหนี้" && hasInterest ? iAmt : undefined,
-      debtPaymentsBreakdown,
-    });
-
-    // Reset if it's not pre-filled/editing
-    if (!initialData) {
-      setAmount("");
-      setMerchantName("");
-      setNote("");
-      setSelectedDebtId("");
-      setSelectedDebtIds([]);
-      setDebtAllocations({});
-      setPrincipalAmount("");
-      setInterestAmount("");
-    }
+    commitTransactionSave(type, Math.round((parsedAmount + Number.EPSILON) * 100) / 100);
   };
 
   const handleTypeChange = (newType: TransactionType) => {
     setType(newType);
-    // Auto switch default category depending on type
+    setFormError(null);
+    setFormSuccess(null);
     if (newType === "income") {
       setCategory("เงินเดือนและรายได้");
     } else if (newType === "expense") {
       setCategory("อาหารและเครื่องดื่ม");
     } else {
       setCategory("โอนเงินระหว่างกระเป๋า");
+      if ((!toWalletId || toWalletId === walletId) && wallets.length > 1) {
+        const other = wallets.find((w) => w.id !== walletId);
+        if (other) setToWalletId(other.id);
+      }
     }
   };
 
@@ -629,6 +664,30 @@ export default function TransactionForm({
           <p>
             AI ได้กรอกข้อมูลให้คุณแล้วโดยการสแกนรูปภาพ กรุณาตรวจสอบข้อมูลและบันทึก เพื่อความถูกต้อง
           </p>
+        </div>
+      )}
+
+      {formError && (
+        <div role="alert" className="mb-4 p-3 bg-rose-500/15 text-rose-200 border border-rose-500/30 rounded-xl text-xs flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <span>{formError}</span>
+          </div>
+          <button type="button" onClick={() => setFormError(null)} className="text-rose-300 hover:text-white cursor-pointer shrink-0">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {formSuccess && (
+        <div role="status" className="mb-4 p-3 bg-emerald-500/15 text-emerald-200 border border-emerald-500/30 rounded-xl text-xs flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2">
+            <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            <span>{formSuccess}</span>
+          </div>
+          <button type="button" onClick={() => setFormSuccess(null)} className="text-emerald-300 hover:text-white cursor-pointer shrink-0">
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -1336,12 +1395,16 @@ export default function TransactionForm({
                 </label>
                 <select
                   value={walletId}
-                  onChange={(e) => setWalletId(e.target.value)}
+                  onChange={(e) => {
+                    setWalletId(e.target.value);
+                    setFormError(null);
+                  }}
                   className="w-full px-3 py-1.5 bg-[#1e293b] border border-white/10 rounded-xl text-white focus:outline-hidden text-xs font-semibold cursor-pointer"
                 >
                   {wallets.map((w) => (
                     <option key={w.id} value={w.id} className="bg-[#1e293b] text-white">
                       {w.icon} {w.name}
+                      {walletBalances ? ` (฿${(walletBalances[w.id] ?? 0).toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})` : ""}
                     </option>
                   ))}
                 </select>
@@ -1352,12 +1415,16 @@ export default function TransactionForm({
                   <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider">โอนเข้ากระเป๋า</label>
                   <select
                     value={toWalletId}
-                    onChange={(e) => setToWalletId(e.target.value)}
+                    onChange={(e) => {
+                      setToWalletId(e.target.value);
+                      setFormError(null);
+                    }}
                     className="w-full px-3 py-1.5 bg-[#1e293b] border border-white/10 rounded-xl text-white focus:outline-hidden text-xs font-semibold cursor-pointer"
                   >
                     {wallets.map((w) => (
                       <option key={w.id} value={w.id} className="bg-[#1e293b] text-white">
                         {w.icon} {w.name}
+                        {walletBalances ? ` (฿${(walletBalances[w.id] ?? 0).toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})` : ""}
                       </option>
                     ))}
                   </select>
@@ -1746,6 +1813,20 @@ export default function TransactionForm({
           </button>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title || ""}
+        message={pendingConfirm?.message || ""}
+        confirmLabel={pendingConfirm?.confirmLabel || "ยืนยัน"}
+        variant="warning"
+        onConfirm={() => {
+          const action = pendingConfirm?.onConfirm;
+          setPendingConfirm(null);
+          action?.();
+        }}
+        onCancel={() => setPendingConfirm(null)}
+      />
     </form>
   );
 }

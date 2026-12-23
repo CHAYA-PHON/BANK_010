@@ -284,6 +284,9 @@ export default function App() {
         }
       }
     });
+    Object.keys(balances).forEach((id) => {
+      balances[id] = Math.round((balances[id] + Number.EPSILON) * 100) / 100;
+    });
     return balances;
   }, [wallets, transactions]);
 

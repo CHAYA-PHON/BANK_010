@@ -125,6 +125,9 @@ export default function AITokenManager({ currentUser }: AITokenManagerProps) {
   // PIN Reveal Modal for viewing existing token later
   const [revealModalToken, setRevealModalToken] = useState<ExternalAIToken | null>(null);
   const [revealPin, setRevealPin] = useState("");
+  const [legacyPin, setLegacyPin] = useState("");
+  const [needsLegacyPin, setNeedsLegacyPin] = useState(false);
+  const [revealMigrated, setRevealMigrated] = useState(false);
   const [revealResult, setRevealResult] = useState<string>("");
   const [revealError, setRevealError] = useState<string>("");
   const [isRevealing, setIsRevealing] = useState(false);
@@ -470,6 +473,9 @@ export default function AITokenManager({ currentUser }: AITokenManagerProps) {
   const openRevealModal = (token: ExternalAIToken) => {
     setRevealModalToken(token);
     setRevealPin("");
+    setLegacyPin("");
+    setNeedsLegacyPin(false);
+    setRevealMigrated(false);
     setRevealResult("");
     setRevealError("");
     setRevealSecondsLeft(0);
@@ -478,6 +484,9 @@ export default function AITokenManager({ currentUser }: AITokenManagerProps) {
   const closeRevealModal = () => {
     setRevealModalToken(null);
     setRevealPin("");
+    setLegacyPin("");
+    setNeedsLegacyPin(false);
+    setRevealMigrated(false);
     setRevealResult("");
     setRevealError("");
     setRevealSecondsLeft(0);
@@ -510,6 +519,7 @@ export default function AITokenManager({ currentUser }: AITokenManagerProps) {
           userDocId,
           tokenId: revealModalToken.id,
           pin: revealPin.trim(),
+          legacyPin: legacyPin.trim() || undefined,
         }),
       });
       const contentType = res.headers.get("content-type") || "";
@@ -523,6 +533,9 @@ export default function AITokenManager({ currentUser }: AITokenManagerProps) {
         }
       }
       if (!res.ok || !json?.success || !json?.data?.rawToken) {
+        if (json?.code === "VAULT_KEY_MISMATCH") {
+          setNeedsLegacyPin(true);
+        }
         let errMsg = json?.error;
         if (!errMsg) {
           if (contentType.includes("text/html") || rawText.trim().startsWith("<!")) {
@@ -536,7 +549,10 @@ export default function AITokenManager({ currentUser }: AITokenManagerProps) {
         return;
       }
       setRevealResult(json.data.rawToken);
+      setRevealMigrated(Boolean(json.data.migrated));
       setRevealPin("");
+      setLegacyPin("");
+      setNeedsLegacyPin(false);
       setRevealSecondsLeft(60);
     } catch (err) {
       console.error("Reveal token error:", err);
@@ -1385,6 +1401,25 @@ export default function AITokenManager({ currentUser }: AITokenManagerProps) {
                     required
                   />
                 </div>
+                {needsLegacyPin && (
+                  <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/25 space-y-2">
+                    <label className="block text-[11px] font-semibold text-amber-200">
+                      เคยเปลี่ยน PIN หลังสร้าง Token นี้หรือไม่? กรอก PIN เดิมตอนสร้างเพื่อปลดล็อกและอัปเดตให้ตรงกับ PIN ปัจจุบันอัตโนมัติ (ไม่บังคับ)
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={legacyPin}
+                      onChange={(e) => {
+                        setLegacyPin(e.target.value.replace(/\D/g, ""));
+                        setRevealError("");
+                      }}
+                      placeholder="PIN เดิม (ถ้ามี)"
+                      className="w-full px-4 py-2.5 bg-black/40 border border-amber-500/30 rounded-xl text-white text-center text-base font-mono tracking-[0.35em] focus:outline-hidden focus:border-amber-400"
+                    />
+                  </div>
+                )}
                 {revealError && (
                   <p className="text-xs font-bold text-rose-400 bg-rose-500/10 border border-rose-500/25 p-2.5 rounded-xl text-center">
                     {revealError}
@@ -1409,9 +1444,9 @@ export default function AITokenManager({ currentUser }: AITokenManagerProps) {
               </form>
             ) : (
               <div className="space-y-3">
-                <div className="text-[11px] font-bold text-emerald-300 flex items-center justify-between">
-                  <span>ยืนยัน PIN สำเร็จ</span>
-                  <span className="text-amber-300">ซ่อนอัตโนมัติใน {revealSecondsLeft} วิ</span>
+                <div className="text-[11px] font-bold text-emerald-300 flex items-center justify-between gap-2">
+                  <span>{revealMigrated ? "ปลดล็อกและอัปเดตให้ตรงกับ PIN ปัจจุบันแล้ว" : "ยืนยัน PIN สำเร็จ"}</span>
+                  <span className="text-amber-300 shrink-0">ซ่อนอัตโนมัติใน {revealSecondsLeft} วิ</span>
                 </div>
                 <div className="flex items-center gap-2 bg-black/50 border border-emerald-500/35 rounded-xl p-3">
                   <code className="text-xs font-mono text-emerald-300 break-all flex-1 select-all">

@@ -255,8 +255,13 @@ export default function WalletManager({
   const [pendingConfirm, setPendingConfirm] = useState<{
     title: string;
     message: string;
+    confirmLabel?: string;
+    variant?: "danger" | "warning";
     onConfirm: () => void;
   } | null>(null);
+  const [transferError, setTransferError] = useState<string | null>(null);
+  const [walletFormError, setWalletFormError] = useState<string | null>(null);
+  const [pageNotice, setPageNotice] = useState<string | null>(null);
 
   // Form states - Wallet
   const [walletName, setWalletName] = useState("");
@@ -321,6 +326,10 @@ export default function WalletManager({
     }
   });
 
+  Object.keys(walletBalances).forEach((id) => {
+    walletBalances[id] = Math.round((walletBalances[id] + Number.EPSILON) * 100) / 100;
+  });
+
   const totalBalance = wallets.reduce((sum, w) => {
     if (w.excludeFromTotal) return sum;
     return sum + (walletBalances[w.id] ?? 0);
@@ -340,6 +349,7 @@ export default function WalletManager({
     setExcludeFromTotal(false);
     setGoalPeriodValue("1");
     setGoalPeriodUnit("year");
+    setWalletFormError(null);
     setIsWalletModalOpen(true);
   };
 
@@ -357,14 +367,17 @@ export default function WalletManager({
     setExcludeFromTotal(!!w.excludeFromTotal);
     setGoalPeriodValue(w.goalPeriodValue ? w.goalPeriodValue.toString() : "1");
     setGoalPeriodUnit(w.goalPeriodUnit || "year");
+    setWalletFormError(null);
     setIsWalletModalOpen(true);
   };
 
   const openTransferModal = () => {
     if (wallets.length < 2) {
-      alert("กรุณาสร้างกระเป๋าเงินอย่างน้อย 2 ใบ เพื่อทำรายการโอนเงิน");
+      setPageNotice("กรุณาสร้างกระเป๋าเงินอย่างน้อย 2 ใบ เพื่อทำรายการโอนเงิน");
       return;
     }
+    setPageNotice(null);
+    setTransferError(null);
     setFromWalletId(wallets[0].id);
     setToWalletId(wallets[1].id);
     setTransferAmount("");
@@ -376,9 +389,10 @@ export default function WalletManager({
   const handleWalletSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!walletName.trim()) {
-      alert("กรุณากรอกชื่อกระเป๋าเงิน");
+      setWalletFormError("กรุณากรอกชื่อกระเป๋าเงิน");
       return;
     }
+    setWalletFormError(null);
 
     const walletData = {
       name: walletName.trim(),
@@ -403,53 +417,72 @@ export default function WalletManager({
     setIsWalletModalOpen(false);
   };
 
+  const commitTransferSave = (
+    srcWallet: Wallet,
+    dstWallet: Wallet,
+    amount: number
+  ) => {
+    onAddTransaction({
+      type: "transfer",
+      amount,
+      category: "โอนเงินระหว่างกระเป๋า",
+      merchantName: `โอนเงินจาก ${srcWallet.name} ไปยัง ${dstWallet.name}`,
+      date: transferDate,
+      time: new Date().toTimeString().slice(0, 5),
+      note: transferNote.trim() || undefined,
+      walletId: srcWallet.id,
+      toWalletId: dstWallet.id,
+    });
+    setTransferError(null);
+    setIsTransferModalOpen(false);
+  };
+
   const handleTransferSubmit = (e: FormEvent) => {
     e.preventDefault();
-    const amount = parseFloat(transferAmount);
-    if (!amount || amount <= 0) {
-      alert("กรุณาระบุจำนวนเงินที่ถูกต้องและมากกว่า 0");
+    setTransferError(null);
+    const rawAmount = parseFloat(transferAmount);
+    if (!rawAmount || isNaN(rawAmount) || rawAmount <= 0) {
+      setTransferError("กรุณาระบุจำนวนเงินที่ถูกต้องและมากกว่า 0");
+      return;
+    }
+    const amount = Math.round((rawAmount + Number.EPSILON) * 100) / 100;
+    if (!fromWalletId || !toWalletId) {
+      setTransferError("กรุณาเลือกกระเป๋าต้นทางและปลายทางให้ครบถ้วน");
       return;
     }
     if (fromWalletId === toWalletId) {
-      alert("บัญชีต้นทางและปลายทางต้องไม่ซ้ำกัน");
+      setTransferError("บัญชีต้นทางและปลายทางต้องไม่ซ้ำกัน");
       return;
     }
 
     const fromWallet = wallets.find((w) => w.id === fromWalletId);
     const toWallet = wallets.find((w) => w.id === toWalletId);
 
-    if (!fromWallet || !toWallet) return;
-
-    // Balance validation to allow negative balance with confirmation
-    const currentFromBalance = walletBalances[fromWalletId] || 0;
-    if (amount > currentFromBalance) {
-      const projected = currentFromBalance - amount;
-      const confirmTransfer = confirm(
-        `⚠️ ยอดคงเหลือในกระเป๋าต้นทาง "${fromWallet.name}" ไม่เพียงพอ!\n\n` +
-        `• ยอดคงเหลือปัจจุบัน: ฿${currentFromBalance.toLocaleString("th-TH", { minimumFractionDigits: 2 })}\n` +
-        `• จำนวนที่ต้องการโอน: ฿${amount.toLocaleString("th-TH", { minimumFractionDigits: 2 })}\n` +
-        `• ยอดคงเหลือจะติดลบเป็น: ฿${projected.toLocaleString("th-TH", { minimumFractionDigits: 2 })}\n\n` +
-        `คุณต้องการยืนยันการทำรายการโอนเงินนี้ใช่หรือไม่?`
-      );
-      if (!confirmTransfer) {
-        return;
-      }
+    if (!fromWallet || !toWallet) {
+      setTransferError("ไม่พบข้อมูลกระเป๋าเงินที่เลือก กรุณาลองเลือกใหม่อีกครั้ง");
+      return;
     }
 
-    // Create a transaction record of type "transfer"
-    onAddTransaction({
-      type: "transfer",
-      amount,
-      category: "โอนเงินระหว่างกระเป๋า",
-      merchantName: `โอนเงินจาก ${fromWallet.name} ไปยัง ${toWallet.name}`,
-      date: transferDate,
-      time: new Date().toTimeString().slice(0, 5),
-      note: transferNote.trim() || undefined,
-      walletId: fromWalletId,
-      toWalletId,
-    });
+    // Balance validation rounded to satang (prevents floating-point mismatch on exact balance transfers)
+    const currentFromBalance = Math.round(((walletBalances[fromWalletId] || 0) + Number.EPSILON) * 100) / 100;
+    if (Math.round(amount * 100) > Math.round(currentFromBalance * 100)) {
+      const projected = Math.round((currentFromBalance - amount) * 100) / 100;
+      setPendingConfirm({
+        title: "ยอดคงเหลือในกระเป๋าต้นทางไม่เพียงพอ",
+        message:
+          `• กระเป๋าต้นทาง: ${fromWallet.name}\n` +
+          `• ยอดคงเหลือปัจจุบัน: ฿${currentFromBalance.toLocaleString("th-TH", { minimumFractionDigits: 2 })}\n` +
+          `• จำนวนที่ต้องการโอน: ฿${amount.toLocaleString("th-TH", { minimumFractionDigits: 2 })}\n` +
+          `• ยอดคงเหลือจะติดลบเป็น: ฿${projected.toLocaleString("th-TH", { minimumFractionDigits: 2 })}\n\n` +
+          `คุณต้องการยืนยันการทำรายการโอนเงินนี้ใช่หรือไม่?`,
+        confirmLabel: "ยืนยันการโอนเงิน",
+        variant: "warning",
+        onConfirm: () => commitTransferSave(fromWallet, toWallet, amount),
+      });
+      return;
+    }
 
-    setIsTransferModalOpen(false);
+    commitTransferSave(fromWallet, toWallet, amount);
   };
 
   const handleQuickFixInitialBalance = (w: Wallet, currentBalance: number) => {
@@ -478,6 +511,14 @@ export default function WalletManager({
 
   return (
     <div id="wallet-manager-section" className="space-y-6">
+      {pageNotice && (
+        <div role="alert" className="p-3 bg-amber-500/15 border border-amber-500/30 rounded-2xl text-amber-200 text-xs flex items-center justify-between gap-2">
+          <span>{pageNotice}</span>
+          <button type="button" onClick={() => setPageNotice(null)} className="text-amber-300 hover:text-white cursor-pointer shrink-0">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
       {/* Overview Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* Total balance of all wallets combined */}
@@ -1495,6 +1536,14 @@ export default function WalletManager({
             </div>
 
             <div className="p-5 space-y-4 overflow-y-auto flex-1 scrollbar-thin">
+              {walletFormError && (
+                <div role="alert" className="p-3 bg-rose-500/15 border border-rose-500/30 rounded-2xl text-rose-200 text-xs flex items-start justify-between gap-2">
+                  <span>{walletFormError}</span>
+                  <button type="button" onClick={() => setWalletFormError(null)} className="text-rose-300 hover:text-white cursor-pointer shrink-0">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
               {/* Name */}
               <div>
                 <label className="block text-xs font-semibold text-slate-400 mb-1.5">ชื่อกระเป๋าตัง</label>
@@ -1758,6 +1807,14 @@ export default function WalletManager({
             </div>
 
             <div className="p-5 space-y-4 overflow-y-auto flex-1 scrollbar-thin">
+              {transferError && (
+                <div role="alert" className="p-3 bg-rose-500/15 border border-rose-500/30 rounded-2xl text-rose-200 text-xs flex items-start justify-between gap-2">
+                  <span>{transferError}</span>
+                  <button type="button" onClick={() => setTransferError(null)} className="text-rose-300 hover:text-white cursor-pointer shrink-0">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
               {/* From -> To */}
               <div className="flex items-center gap-3 bg-white/5 p-4 rounded-2xl border border-white/5">
                 <div className="flex-1">
@@ -1861,6 +1918,8 @@ export default function WalletManager({
         open={Boolean(pendingConfirm)}
         title={pendingConfirm?.title || ""}
         message={pendingConfirm?.message || ""}
+        confirmLabel={pendingConfirm?.confirmLabel || "ยืนยันลบ"}
+        variant={pendingConfirm?.variant || "danger"}
         onConfirm={() => {
           const action = pendingConfirm?.onConfirm;
           setPendingConfirm(null);

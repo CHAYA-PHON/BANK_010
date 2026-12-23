@@ -2140,6 +2140,12 @@ app.post(
             error: "Transfer requires a valid 'toWalletId' belonging to this user.",
           });
         }
+        if (candidateTo === walletId) {
+          return res.status(400).json({
+            success: false,
+            error: "Transfer source 'walletId' and destination 'toWalletId' must be different.",
+          });
+        }
         toWalletId = candidateTo;
       }
 
@@ -3892,9 +3898,13 @@ app.delete(
 // PIN-Protected Token Vault (AES-256-GCM encrypted with user PIN + optional TOKEN_VAULT_SECRET)
 // Allows the owner to re-view saved tokens strictly after PIN verification.
 // =========================================================================
+function deriveVaultKeyWithPepper(pin: string, salt: Buffer, pepper: string): Buffer {
+  return crypto.scryptSync(`${pin}:${pepper}`, salt, 32);
+}
+
 function deriveVaultKey(pin: string, salt: Buffer): Buffer {
   const pepper = process.env.TOKEN_VAULT_SECRET || "";
-  return crypto.scryptSync(`${pin}:${pepper}`, salt, 32);
+  return deriveVaultKeyWithPepper(pin, salt, pepper);
 }
 
 function encryptTokenWithPin(rawToken: string, pin: string) {
@@ -3913,19 +3923,45 @@ function encryptTokenWithPin(rawToken: string, pin: string) {
   };
 }
 
+function tryDecryptWithPepper(
+  data: { tokenEncrypted?: string; tokenEncSalt?: string; tokenEncIv?: string; tokenEncTag?: string },
+  pin: string,
+  pepper: string
+): string | null {
+  try {
+    const salt = Buffer.from(data.tokenEncSalt || "", "base64");
+    const iv = Buffer.from(data.tokenEncIv || "", "base64");
+    const tag = Buffer.from(data.tokenEncTag || "", "base64");
+    const ciphertext = Buffer.from(data.tokenEncrypted || "", "base64");
+    if (salt.length < 8 || iv.length !== 12 || tag.length !== 16 || ciphertext.length === 0) {
+      return null;
+    }
+    const key = deriveVaultKeyWithPepper(pin, salt, pepper);
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    return decrypted.toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
 function decryptTokenWithPin(
   data: { tokenEncrypted?: string; tokenEncSalt?: string; tokenEncIv?: string; tokenEncTag?: string },
   pin: string
-): string {
-  const salt = Buffer.from(data.tokenEncSalt || "", "base64");
-  const iv = Buffer.from(data.tokenEncIv || "", "base64");
-  const tag = Buffer.from(data.tokenEncTag || "", "base64");
-  const ciphertext = Buffer.from(data.tokenEncrypted || "", "base64");
-  const key = deriveVaultKey(pin, salt);
-  const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
-  decipher.setAuthTag(tag);
-  const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-  return decrypted.toString("utf8");
+): { rawToken: string; usedLegacyPepper: boolean } | null {
+  const currentPepper = process.env.TOKEN_VAULT_SECRET || "";
+  const primary = tryDecryptWithPepper(data, pin, currentPepper);
+  if (primary !== null) {
+    return { rawToken: primary, usedLegacyPepper: false };
+  }
+  if (currentPepper !== "") {
+    const legacy = tryDecryptWithPepper(data, pin, "");
+    if (legacy !== null) {
+      return { rawToken: legacy, usedLegacyPepper: true };
+    }
+  }
+  return null;
 }
 
 function maskTokenServer(rawToken: string): string {
@@ -4060,6 +4096,7 @@ app.post("/api/ai-tokens/reveal", async (req: express.Request, res: express.Resp
     const userDocId = sanitizeString(body.userDocId, 80).toLowerCase();
     const tokenId = sanitizeString(body.tokenId, 128);
     const pin = typeof body.pin === "string" ? body.pin.trim() : "";
+    const legacyPin = typeof body.legacyPin === "string" ? body.legacyPin.trim() : "";
 
     if (!isSafeDocId(userDocId) || !isSafeDocId(tokenId)) {
       return res.status(400).json({ success: false, error: "ข้อมูลไม่ถูกต้อง" });
@@ -4073,7 +4110,8 @@ app.post("/api/ai-tokens/reveal", async (req: express.Request, res: express.Resp
     pinVaultFailures.delete(ip);
 
     const db = getServerDb();
-    const tokenSnap = await getDoc(doc(db, "users", userDocId, "ai_tokens", tokenId));
+    const tokenRef = doc(db, "users", userDocId, "ai_tokens", tokenId);
+    const tokenSnap = await getDoc(tokenRef);
     if (!tokenSnap.exists()) {
       return res.status(404).json({ success: false, error: "ไม่พบ Token นี้ในระบบ" });
     }
@@ -4085,21 +4123,134 @@ app.post("/api/ai-tokens/reveal", async (req: express.Request, res: express.Resp
       });
     }
 
-    const rawToken = decryptTokenWithPin(tokenData, pin);
+    let decrypted = decryptTokenWithPin(tokenData, pin);
+    let shouldReencrypt = Boolean(decrypted?.usedLegacyPepper);
+
+    // Optional recovery: if the user changed their PIN earlier and supplies the old PIN used during creation
+    if (!decrypted && legacyPin && legacyPin !== pin) {
+      const recovered = decryptTokenWithPin(tokenData, legacyPin);
+      if (recovered) {
+        decrypted = recovered;
+        shouldReencrypt = true;
+      }
+    }
+
+    if (!decrypted) {
+      console.warn("[AI Token Reveal] Vault auth tag mismatch for token:", tokenId);
+      return res.status(409).json({
+        success: false,
+        code: "VAULT_KEY_MISMATCH",
+        error:
+          "ไม่สามารถถอดรหัส Token นี้ได้ (อาจเกิดจากเคยเปลี่ยนรหัส PIN หลังสร้าง Token หรือสร้างจากอีกเซิร์ฟเวอร์หนึ่ง) — ลองกรอก PIN เดิมตอนสร้าง Token หรือกดสร้าง Token ใหม่",
+      });
+    }
+
+    // Automatically verify hash consistency and migrate vault to current PIN/key when needed
+    if (tokenData.tokenHash && !safeHashEqual(tokenData.tokenHash, sha256Hex(decrypted.rawToken))) {
+      return res.status(409).json({
+        success: false,
+        code: "VAULT_CORRUPTED",
+        error: "ข้อมูลเข้ารหัสของ Token ไม่สอดคล้องกัน กรุณากดสร้าง Token ใหม่",
+      });
+    }
+
+    if (shouldReencrypt) {
+      const migratedVault = encryptTokenWithPin(decrypted.rawToken, pin);
+      updateDoc(tokenRef, migratedVault).catch(() => {});
+    }
+
     return res.json({
       success: true,
       data: {
-        rawToken,
+        rawToken: decrypted.rawToken,
         tokenName: tokenData.name,
         tokenPrefix: tokenData.tokenPrefix,
+        migrated: shouldReencrypt,
       },
     });
   } catch (err: any) {
-    console.error("[AI Token Reveal] Error:", err);
-    return res.status(400).json({
+    console.warn("[AI Token Reveal] Unexpected failure:", err?.message || "unknown");
+    return res.status(500).json({
       success: false,
-      error: "ไม่สามารถถอดรหัส Token ได้ (รหัส PIN หรือคีย์เข้ารหัสไม่ตรงกัน)",
+      error: "ไม่สามารถเปิดดู Token ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง",
     });
+  }
+});
+
+// Change account PIN and re-encrypt all AI token vaults so previously saved tokens remain viewable
+app.post("/api/ai-tokens/change-pin", async (req: express.Request, res: express.Response) => {
+  const ip = getClientIp(req);
+  if (isPinVaultRateLimited(ip)) {
+    return res.status(429).json({ success: false, error: "กรอก PIN ผิดพลาดหลายครั้ง กรุณารอสักครู่แล้วลองใหม่" });
+  }
+  try {
+    const body = req.body || {};
+    const userDocId = sanitizeString(body.userDocId, 80).toLowerCase();
+    const currentPin = typeof body.currentPin === "string" ? body.currentPin.trim() : "";
+    const newPin = typeof body.newPin === "string" ? body.newPin.trim() : "";
+
+    if (!isSafeDocId(userDocId)) {
+      return res.status(400).json({ success: false, error: "ชื่อผู้ใช้ไม่ถูกต้อง" });
+    }
+    if (!/^\d{5,6}$/.test(newPin)) {
+      return res.status(400).json({ success: false, error: "รหัส PIN ใหม่ต้องเป็นตัวเลข 5-6 หลัก" });
+    }
+
+    const db = getServerDb();
+    const userRef = doc(db, "users", userDocId);
+    const userSnap = await getDoc(userRef);
+    if (!userSnap.exists()) {
+      return res.status(404).json({ success: false, error: "ไม่พบบัญชีผู้ใช้" });
+    }
+
+    const storedPin = String((userSnap.data() as any).pin || "");
+    if (storedPin) {
+      if (!currentPin) {
+        return res.status(400).json({ success: false, error: "กรุณากรอกรหัส PIN เดิมเพื่อยืนยันก่อนเปลี่ยน" });
+      }
+      if (!safeHashEqual(sha256Hex(storedPin), sha256Hex(currentPin))) {
+        recordPinVaultFailure(ip);
+        return res.status(401).json({ success: false, error: "รหัส PIN เดิมไม่ถูกต้อง" });
+      }
+    }
+    pinVaultFailures.delete(ip);
+
+    // Update account PIN
+    await updateDoc(userRef, { pin: newPin });
+
+    // Re-encrypt all AI tokens whose vault unlocks with the old PIN
+    let reencryptedCount = 0;
+    let skippedCount = 0;
+    if (storedPin) {
+      const tokensSnap = await getDocs(collection(db, "users", userDocId, "ai_tokens"));
+      const updates: Promise<any>[] = [];
+      tokensSnap.forEach((d) => {
+        const data = d.data() as any;
+        if (!data?.hasEncryptedVault || !data?.tokenEncrypted) return;
+        const decrypted = decryptTokenWithPin(data, storedPin);
+        if (decrypted) {
+          const nextVault = encryptTokenWithPin(decrypted.rawToken, newPin);
+          updates.push(updateDoc(doc(db, "users", userDocId, "ai_tokens", d.id), nextVault));
+          reencryptedCount += 1;
+        } else {
+          skippedCount += 1;
+        }
+      });
+      if (updates.length > 0) {
+        await Promise.all(updates);
+      }
+    }
+
+    return res.json({
+      success: true,
+      data: {
+        reencryptedCount,
+        skippedCount,
+      },
+    });
+  } catch (err: any) {
+    console.warn("[AI Token Change PIN] Failure:", err?.message || "unknown");
+    return res.status(500).json({ success: false, error: "ไม่สามารถเปลี่ยนรหัส PIN ได้ในขณะนี้" });
   }
 });
 
