@@ -153,12 +153,16 @@
     },
     {
       "name": "salary_config",
-      "description": "Salary calculation rules, base allowances, and public holidays",
+      "description": "Salary calculation rules, base allowances, public holidays, work shifts with breaks, HR leave quotas, and permanent rules",
       "fields": {
         "baseSalary": "number",
         "mealAllowanceDaily": "number",
         "travelAllowanceDaily": "number",
-        "publicHolidays": "array"
+        "publicHolidays": "array",
+        "workShifts": "array",
+        "leaveQuotas": "array",
+        "leaveRequests": "array",
+        "permanentRules": "array"
       }
     },
     {

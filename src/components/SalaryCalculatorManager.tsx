@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { 
   Calculator, DollarSign, Calendar, Clock, Briefcase, Award, 
   CheckCircle2, Plus, Trash2, Settings, Save, FileSpreadsheet, 
@@ -12,6 +12,19 @@ import {
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { db } from "../firebase";
 import { Wallet, Transaction } from "../types";
+import SalaryRulesSection from "./SalaryRulesSection";
+import {
+  WorkShiftDefinition,
+  LeaveQuotaItem,
+  LeaveRequestItem,
+  LeaveRequestStatus,
+  PermanentRuleItem,
+  UNPAID_LEAVE_OPTIONS,
+  DEFAULT_WORK_SHIFTS,
+  DEFAULT_LEAVE_QUOTAS,
+  DEFAULT_PERMANENT_RULES,
+  calculateOtFromShift,
+} from "./salaryRulesDefaults";
 
 function cleanObjectForFirestore<T>(obj: T): T {
   if (obj === null || obj === undefined) return obj;
@@ -34,13 +47,17 @@ function cleanObjectForFirestore<T>(obj: T): T {
 }
 
 export type WorkStatus = 
-  | "work"             // 🟢 มาทำงาน
-  | "off"              // ⚪️ วันหยุดประจำสัปดาห์
-  | "public_holiday"   // 🚩 วันหยุดนักขัตฤกษ์
-  | "shifted_holiday"  // 🔁 ปรับเลื่อนวันหยุด / ชดเชย
-  | "personal_leave"   // 🟡 ลากิจ
-  | "sick_leave"       // 🔵 ลาป่วย
-  | "vacation_leave";  // 🟣 ลาพักร้อน
+  | "work"               // 🟢 มาทำงาน
+  | "compensatory_work"  // 🔄 ทำงานทดแทนวันหยุด (ค่าแรงปกติ ไม่ได้ OT 1.0)
+  | "off"                // ⚪️ วันหยุดประจำสัปดาห์
+  | "public_holiday"     // 🚩 วันหยุดนักขัตฤกษ์
+  | "shifted_holiday"    // 🔁 ปรับเลื่อนวันหยุด / ชดเชย
+  | "personal_leave"        // 🟡 ลากิจ (ได้รับค่าจ้าง - หักสิทธิ์)
+  | "sick_leave"            // 🔵 ลาป่วย (ได้รับค่าจ้าง - หักสิทธิ์)
+  | "vacation_leave"        // 🟣 ลาพักร้อน (ได้รับค่าจ้าง - หักสิทธิ์)
+  | "personal_leave_unpaid" // 🟠 ลากิจไม่รับค่าจ้าง (ไม่หักสิทธิ์)
+  | "sick_leave_unpaid"     // 🔷 ลาป่วยไม่รับค่าจ้าง (ไม่หักสิทธิ์)
+  | "absent";               // ⛔️ ขาดงาน
 
 export interface CustomAdjustmentItem {
   id: string;
@@ -94,6 +111,10 @@ export interface SalaryConfig {
   publicHolidays: PublicHolidayItem[]; // รายการวันหยุดนักขัตฤกษ์ที่กำหนดไว้
   workingSaturdays?: string[]; // รายการวันเสาร์ทำงาน (office w) YYYY-MM-DD
   salaryRaises?: SalaryRaiseItem[]; // ประวัติ/กำหนดการปรับขึ้นเงินเดือน
+  workShifts?: WorkShiftDefinition[]; // กะการทำงาน & เวลาเบรค
+  leaveQuotas?: LeaveQuotaItem[]; // สิทธิ์วันลาคงเหลือตามระบบ HR
+  leaveRequests?: LeaveRequestItem[]; // ประวัติการขอใช้ลา
+  permanentRules?: PermanentRuleItem[]; // กฎถาวรที่ใช้ต่อเนื่องทุกเดือน
 }
 
 export interface DailyAttendance {
@@ -110,6 +131,7 @@ export interface DailyAttendance {
   swappedWithDate?: string; // วันที่สลับวันหยุดด้วย YYYY-MM-DD
   swapReason?: string; // เหตุผลการสลับวันหยุด
   swappedFromStatus?: WorkStatus; // สถานะเดิมก่อนสลับ (สำหรับกดยกเลิกสลับ)
+  shiftCode?: string; // รหัสกะการทำงาน เช่น D1, D2, N1, N2, N3
 }
 
 const getNowHHmm = () => {
@@ -151,12 +173,16 @@ const calculateShiftDuration = (checkIn?: string, checkOut?: string): { minutes:
 
 const STATUS_SHORT_LABELS: Record<WorkStatus, string> = {
   work: "🟢 มาทำงาน",
+  compensatory_work: "🔄 ทำงานทดแทนวันหยุด",
   off: "⚪️ วันหยุดประจำสัปดาห์",
   public_holiday: "🚩 วันหยุดนักขัตฤกษ์",
   shifted_holiday: "🔁 ปรับเลื่อนวันหยุด / ชดเชย",
   personal_leave: "🟡 ลากิจ",
   sick_leave: "🔵 ลาป่วย",
   vacation_leave: "🟣 ลาพักร้อน",
+  personal_leave_unpaid: "🟠 ลากิจ (ไม่รับค่าจ้าง)",
+  sick_leave_unpaid: "🔷 ลาป่วย (ไม่รับค่าจ้าง)",
+  absent: "⛔️ ขาดงาน",
 };
 
 export interface QuickSummaryData {
@@ -306,7 +332,7 @@ export const DEFAULT_WORKING_SATURDAYS: string[] = [
 
 const DEFAULT_SALARY_CONFIG: SalaryConfig = {
   baseSalary: 15000,
-  mealAllowanceDaily: 47,
+  mealAllowanceDaily: 50,
   separateMealPay: true,
   salaryWalletId: "",
   mealWalletId: "",
@@ -334,6 +360,10 @@ const DEFAULT_SALARY_CONFIG: SalaryConfig = {
   otherDeduction: 0,
   publicHolidays: DEFAULT_HOLIDAYS,
   workingSaturdays: DEFAULT_WORKING_SATURDAYS,
+  workShifts: DEFAULT_WORK_SHIFTS,
+  leaveQuotas: DEFAULT_LEAVE_QUOTAS,
+  leaveRequests: [],
+  permanentRules: DEFAULT_PERMANENT_RULES,
 };
 
 // Helper: Calculate Official Payroll Payday according to rule (5th of next month, shifted before weekend/holiday)
@@ -446,7 +476,11 @@ export default function SalaryCalculatorManager({
         return { 
           ...DEFAULT_SALARY_CONFIG, 
           ...parsed,
-          publicHolidays: parsed.publicHolidays && parsed.publicHolidays.length > 0 ? parsed.publicHolidays : DEFAULT_HOLIDAYS 
+          publicHolidays: parsed.publicHolidays && parsed.publicHolidays.length > 0 ? parsed.publicHolidays : DEFAULT_HOLIDAYS,
+          workShifts: Array.isArray(parsed.workShifts) ? parsed.workShifts : DEFAULT_WORK_SHIFTS,
+          leaveQuotas: Array.isArray(parsed.leaveQuotas) ? parsed.leaveQuotas : DEFAULT_LEAVE_QUOTAS,
+          leaveRequests: Array.isArray(parsed.leaveRequests) ? parsed.leaveRequests : [],
+          permanentRules: Array.isArray(parsed.permanentRules) ? parsed.permanentRules : DEFAULT_PERMANENT_RULES,
         };
       } catch (e) {
         console.error(e);
@@ -456,7 +490,7 @@ export default function SalaryCalculatorManager({
   });
 
   const [showConfigModal, setShowConfigModal] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<"summary" | "daily" | "payslip" | "annual">("summary");
+  const [activeTab, setActiveTab] = useState<"summary" | "daily" | "rules" | "payslip" | "annual">("summary");
 
   // Selected Month & Period
   const now = new Date();
@@ -682,6 +716,12 @@ export default function SalaryCalculatorManager({
   // Daily calendar attendance state
   const [useDailyLog, setUseDailyLog] = useState<boolean>(false);
   const [dailyLogs, setDailyLogs] = useState<DailyAttendance[]>([]);
+  const [loadedDailyLogsKey, setLoadedDailyLogsKey] = useState<string>("");
+  const isDailyLogsDirtyRef = useRef<boolean>(false);
+  const pendingDailyLogFlushRef = useRef<(() => void) | null>(null);
+  const decemberMemoryCacheRef = useRef<
+    Record<string, { logs: DailyAttendance[]; updatedAtMs: number }>
+  >({});
 
   // Quick Clock-in / Clock-out & Swap Holiday UI state
   const [quickClockDate, setQuickClockDate] = useState<string>("");
@@ -691,6 +731,14 @@ export default function SalaryCalculatorManager({
   const [swapWorkDate, setSwapWorkDate] = useState<string>("");
   const [swapReason, setSwapReason] = useState<string>("");
   const [swapError, setSwapError] = useState<string | null>(null);
+
+  // Leave Request modal state
+  const [isLeaveReqModalOpen, setIsLeaveReqModalOpen] = useState<boolean>(false);
+  const [leaveReqOptionKey, setLeaveReqOptionKey] = useState<string>("");
+  const [leaveReqDate, setLeaveReqDate] = useState<string>("");
+  const [leaveReqHours, setLeaveReqHours] = useState<number>(8);
+  const [leaveReqReason, setLeaveReqReason] = useState<string>("");
+  const [leaveReqError, setLeaveReqError] = useState<string | null>(null);
 
   // Custom Earnings & Custom Deductions List State (+KPI *ตักจับงานขาด, -KPI *ส่งงานเกิน, ฯลฯ)
   const [customEarnings, setCustomEarnings] = useState<CustomAdjustmentItem[]>([]);
@@ -762,6 +810,18 @@ export default function SalaryCalculatorManager({
                 cloudData.publicHolidays && cloudData.publicHolidays.length > 0
                   ? cloudData.publicHolidays
                   : DEFAULT_HOLIDAYS,
+              workShifts: Array.isArray(cloudData.workShifts)
+                ? cloudData.workShifts
+                : DEFAULT_WORK_SHIFTS,
+              leaveQuotas: Array.isArray(cloudData.leaveQuotas)
+                ? cloudData.leaveQuotas
+                : DEFAULT_LEAVE_QUOTAS,
+              leaveRequests: Array.isArray(cloudData.leaveRequests)
+                ? cloudData.leaveRequests
+                : [],
+              permanentRules: Array.isArray(cloudData.permanentRules)
+                ? cloudData.permanentRules
+                : DEFAULT_PERMANENT_RULES,
             };
             setConfig(mergedConfig);
             localStorage.setItem(`salary_config_${currentUser || "default"}`, JSON.stringify(mergedConfig));
@@ -986,6 +1046,24 @@ export default function SalaryCalculatorManager({
     }
   };
 
+  // Persist partial config updates (shifts, leave quotas, permanent rules, allowances) without closing modal
+  const handleSavePartialConfig = async (patch: Partial<SalaryConfig>) => {
+    const newConfig: SalaryConfig = { ...config, ...patch };
+    setConfig(newConfig);
+    localStorage.setItem(`salary_config_${currentUser || "default"}`, JSON.stringify(newConfig));
+    if (currentUser) {
+      setSyncStatus("saving");
+      try {
+        const uId = currentUser.toLowerCase().trim();
+        await setDoc(doc(db, "users", uId, "salary_config", "config"), cleanObjectForFirestore(newConfig));
+        setSyncStatus("synced");
+      } catch (err) {
+        console.error("Error syncing rules/shifts to Firestore:", err);
+        setSyncStatus("error");
+      }
+    }
+  };
+
   // Add Public Holiday to config
   const handleAddPublicHoliday = async () => {
     if (!newHolidayDate || !newHolidayName.trim()) {
@@ -1118,10 +1196,48 @@ export default function SalaryCalculatorManager({
       .sort((a, b) => a.dateStr.localeCompare(b.dateStr));
   }, [config.publicHolidays, holidayYearFilter]);
 
+  const activePeriodSuffix: "full" | "p1" | "p2" = isDecember ? decemberPeriod : "full";
+  const activePeriodKey = `${selectedMonth}_${activePeriodSuffix}`;
+
   // Storage key helper for current selected month & period
   const currentMonthStorageKey = useMemo(() => {
     return `salary_daily_logs_${currentUser || "default"}_${selectedMonth}_${isDecember ? decemberPeriod : "full"}`;
   }, [currentUser, selectedMonth, isDecember, decemberPeriod]);
+
+  // Helper to score whether a DailyAttendance row contains user-recorded data
+  const getAttendanceEntryScore = (item?: DailyAttendance): number => {
+    if (!item) return 0;
+    let score = 0;
+    if (item.checkInTime) score += 2;
+    if (item.checkOutTime) score += 2;
+    if (item.swappedWithDate) score += 2;
+    if (
+      (Number(item.ot15Hours) || 0) > 0 ||
+      (Number(item.ot10Hours) || 0) > 0 ||
+      (Number(item.ot30Hours) || 0) > 0
+    ) {
+      score += 1;
+    }
+    if (item.isNightShift) score += 1;
+    if (
+      item.status === "personal_leave" ||
+      item.status === "sick_leave" ||
+      item.status === "vacation_leave" ||
+      item.status === "shifted_holiday"
+    ) {
+      score += 1;
+    }
+    return score;
+  };
+
+  const buildStorageKeyForPeriod = (monthStr: string, suffix: "full" | "p1" | "p2") =>
+    `salary_daily_logs_${currentUser || "default"}_${monthStr}_${suffix}`;
+
+  const parseTimestampMs = (value: unknown): number => {
+    if (typeof value !== "string") return 0;
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? ms : 0;
+  };
 
   // Generate / Load Daily Attendance logs from Firestore & localStorage
   useEffect(() => {
@@ -1131,9 +1247,10 @@ export default function SalaryCalculatorManager({
     const [yearStr, monthStr] = selectedMonth.split("-");
     const year = parseInt(yearStr, 10);
     const month = parseInt(monthStr, 10);
+    const daysInMonth = new Date(year, month, 0).getDate();
 
     let startDay = 1;
-    let endDay = new Date(year, month, 0).getDate();
+    let endDay = daysInMonth;
 
     if (month === 12) {
       if (decemberPeriod === "p1") {
@@ -1145,13 +1262,78 @@ export default function SalaryCalculatorManager({
       }
     }
 
-    async function fetchDailyLogs() {
-      let savedMap: Record<number, DailyAttendance> = {};
-      let loadedFromCloud = false;
+    const targetSuffix: "full" | "p1" | "p2" = month === 12 ? decemberPeriod : "full";
+    const targetPeriodKey = `${selectedMonth}_${targetSuffix}`;
+
+    const buildDefaultRow = (d: number): DailyAttendance => {
+      const dateStr = `${yearStr}-${String(monthStr).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      const date = new Date(year, month - 1, d);
+      const dayOfWeek = date.getDay(); // 0 = Sun, 6 = Sat
+      const isSun = dayOfWeek === 0;
+      const isSat = dayOfWeek === 6;
+
+      const matchingHoliday = config.publicHolidays.find((h) => h.dateStr === dateStr);
+      const workingSats = config.workingSaturdays || DEFAULT_WORKING_SATURDAYS;
+      const isWorkingSat = isSat && workingSats.includes(dateStr);
+
+      let initialStatus: WorkStatus = "work";
+      if (matchingHoliday) {
+        initialStatus = "public_holiday";
+      } else if (isSun) {
+        initialStatus = "off";
+      } else if (isSat && !isWorkingSat) {
+        initialStatus = "off"; // Non-working Saturday (เสาร์เว้นเสาร์)
+      }
+
+      return {
+        day: d,
+        dateStr,
+        status: initialStatus,
+        isNightShift: false,
+        ot15Hours: 0,
+        ot10Hours: 0,
+        ot30Hours: 0,
+        note: matchingHoliday ? matchingHoliday.name : undefined,
+      };
+    };
+
+    const readLocalPeriod = (
+      suffix: "full" | "p1" | "p2"
+    ): { map: Record<number, DailyAttendance>; exists: boolean; updatedAtMs: number } => {
+      const key = buildStorageKeyForPeriod(selectedMonth, suffix);
+      const savedStr = localStorage.getItem(key);
+      const map: Record<number, DailyAttendance> = {};
+      if (!savedStr) return { map, exists: false, updatedAtMs: 0 };
+      try {
+        const parsedArr: DailyAttendance[] = JSON.parse(savedStr);
+        if (Array.isArray(parsedArr)) {
+          parsedArr.forEach((item) => {
+            if (item && typeof item.day === "number") {
+              map[item.day] = item;
+            }
+          });
+          return { map, exists: parsedArr.length > 0, updatedAtMs: 0 };
+        }
+      } catch (e) {
+        console.error("Failed to parse saved daily logs:", e);
+      }
+      return { map, exists: false, updatedAtMs: 0 };
+    };
+
+    const userPrefix = (currentUser || "default").toLowerCase().trim();
+    const loadPeriodSource = async (
+      suffix: "full" | "p1" | "p2"
+    ): Promise<{ map: Record<number, DailyAttendance>; exists: boolean; updatedAtMs: number }> => {
+      const periodKey = `${selectedMonth}_${suffix}`;
+      const memEntry = decemberMemoryCacheRef.current[`${userPrefix}_${periodKey}`];
+      const localEntry = readLocalPeriod(suffix);
+
+      let cloudMap: Record<number, DailyAttendance> = {};
+      let cloudExists = false;
+      let cloudUpdatedAtMs = 0;
 
       if (currentUser) {
         const uId = currentUser.toLowerCase().trim();
-        const periodKey = `${selectedMonth}_${isDecember ? decemberPeriod : "full"}`;
         try {
           const docRef = doc(db, "users", uId, "salary_daily_logs", periodKey);
           const snap = await getDoc(docRef);
@@ -1160,81 +1342,155 @@ export default function SalaryCalculatorManager({
             if (cloudData && Array.isArray(cloudData.logs)) {
               cloudData.logs.forEach((item: DailyAttendance) => {
                 if (item && typeof item.day === "number") {
-                  savedMap[item.day] = item;
+                  cloudMap[item.day] = item;
                 }
               });
-              loadedFromCloud = true;
-              localStorage.setItem(currentMonthStorageKey, JSON.stringify(cloudData.logs));
+              cloudExists = cloudData.logs.length > 0;
+              cloudUpdatedAtMs = parseTimestampMs(cloudData.updatedAt);
             }
           }
         } catch (e) {
-          console.error("Failed to load daily logs from Firestore:", e);
+          console.error(`Failed to load daily logs (${periodKey}) from Firestore:`, e);
         }
       }
 
-      if (!loadedFromCloud) {
-        const savedStr = localStorage.getItem(currentMonthStorageKey);
-        if (savedStr) {
-          try {
-            const parsedArr: DailyAttendance[] = JSON.parse(savedStr);
-            if (Array.isArray(parsedArr)) {
-              parsedArr.forEach((item) => {
-                if (item && typeof item.day === "number") {
-                  savedMap[item.day] = item;
-                }
-              });
-            }
-          } catch (e) {
-            console.error("Failed to parse saved daily logs:", e);
+      // If this session has a newer in-memory edit (e.g., rapid tab switch during debounce), prefer it
+      if (memEntry && memEntry.updatedAtMs >= cloudUpdatedAtMs) {
+        const memMap: Record<number, DailyAttendance> = {};
+        memEntry.logs.forEach((item) => {
+          if (item && typeof item.day === "number") memMap[item.day] = item;
+        });
+        return { map: memMap, exists: memEntry.logs.length > 0, updatedAtMs: memEntry.updatedAtMs };
+      }
+
+      if (cloudExists) {
+        return { map: cloudMap, exists: true, updatedAtMs: cloudUpdatedAtMs };
+      }
+      return localEntry;
+    };
+
+    const pickPreferredEntry = (
+      primary: DailyAttendance | undefined,
+      primaryTs: number,
+      sibling: DailyAttendance | undefined,
+      siblingTs: number
+    ): DailyAttendance | undefined => {
+      if (primary && !sibling) return primary;
+      if (sibling && !primary) return sibling;
+      if (!primary && !sibling) return undefined;
+
+      const pScore = getAttendanceEntryScore(primary);
+      const sScore = getAttendanceEntryScore(sibling);
+      if (pScore > 0 && sScore === 0) return primary;
+      if (sScore > 0 && pScore === 0) return sibling;
+      return siblingTs > primaryTs ? sibling : primary;
+    };
+
+    async function fetchDailyLogs() {
+      let savedMap: Record<number, DailyAttendance> = {};
+
+      if (month === 12) {
+        // Load all three December docs together so full (1-31) <-> p1 (1-20) / p2 (21-31) stay in sync
+        const [fullSrc, p1Src, p2Src] = await Promise.all([
+          loadPeriodSource("full"),
+          loadPeriodSource("p1"),
+          loadPeriodSource("p2"),
+        ]);
+
+        const mergedFullLogs: DailyAttendance[] = [];
+        for (let d = 1; d <= 31; d++) {
+          const dateStr = `${yearStr}-${String(monthStr).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+          const subSrc = d <= 20 ? p1Src : p2Src;
+          const fullItem = fullSrc.map[d];
+          const subItem = subSrc.map[d];
+          const chosen =
+            targetSuffix === "full"
+              ? pickPreferredEntry(fullItem, fullSrc.updatedAtMs, subItem, subSrc.updatedAtMs)
+              : pickPreferredEntry(subItem, subSrc.updatedAtMs, fullItem, fullSrc.updatedAtMs);
+
+          const defaultRow = buildDefaultRow(d);
+          if (chosen && (!chosen.dateStr || chosen.dateStr === dateStr)) {
+            mergedFullLogs.push({
+              ...chosen,
+              day: d,
+              dateStr,
+              note: chosen.note ?? defaultRow.note,
+            });
+          } else {
+            mergedFullLogs.push(defaultRow);
           }
+        }
+
+        // Cache merged full/p1/p2 locally so rapid period switching & annual summary stay consistent
+        const mergedP1Logs = mergedFullLogs.filter((r) => r.day >= 1 && r.day <= 20);
+        const mergedP2Logs = mergedFullLogs.filter((r) => r.day >= 21 && r.day <= 31);
+        const bestFullTs = Math.max(fullSrc.updatedAtMs, p1Src.updatedAtMs, p2Src.updatedAtMs);
+
+        decemberMemoryCacheRef.current[`${userPrefix}_${selectedMonth}_full`] = {
+          logs: mergedFullLogs,
+          updatedAtMs: bestFullTs,
+        };
+        decemberMemoryCacheRef.current[`${userPrefix}_${selectedMonth}_p1`] = {
+          logs: mergedP1Logs,
+          updatedAtMs: bestFullTs,
+        };
+        decemberMemoryCacheRef.current[`${userPrefix}_${selectedMonth}_p2`] = {
+          logs: mergedP2Logs,
+          updatedAtMs: bestFullTs,
+        };
+
+        localStorage.setItem(buildStorageKeyForPeriod(selectedMonth, "full"), JSON.stringify(mergedFullLogs));
+        localStorage.setItem(buildStorageKeyForPeriod(selectedMonth, "p1"), JSON.stringify(mergedP1Logs));
+        localStorage.setItem(buildStorageKeyForPeriod(selectedMonth, "p2"), JSON.stringify(mergedP2Logs));
+
+        mergedFullLogs.forEach((item) => {
+          savedMap[item.day] = item;
+        });
+      } else {
+        const src = await loadPeriodSource("full");
+        savedMap = src.map;
+        if (src.exists) {
+          const arr: DailyAttendance[] = [];
+          for (let d = startDay; d <= endDay; d++) {
+            const dateStr = `${yearStr}-${String(monthStr).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+            const savedItem = savedMap[d];
+            const defaultRow = buildDefaultRow(d);
+            if (savedItem && (!savedItem.dateStr || savedItem.dateStr === dateStr)) {
+              arr.push({
+                ...savedItem,
+                day: d,
+                dateStr,
+                note: savedItem.note ?? defaultRow.note,
+              });
+            } else {
+              arr.push(defaultRow);
+            }
+          }
+          localStorage.setItem(currentMonthStorageKey, JSON.stringify(arr));
         }
       }
 
       const logs: DailyAttendance[] = [];
       for (let d = startDay; d <= endDay; d++) {
         const dateStr = `${yearStr}-${String(monthStr).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-        const date = new Date(year, month - 1, d);
-        const dayOfWeek = date.getDay(); // 0 = Sun, 6 = Sat
-        const isSun = dayOfWeek === 0;
-        const isSat = dayOfWeek === 6;
-
-        const matchingHoliday = config.publicHolidays.find((h) => h.dateStr === dateStr);
-        const workingSats = config.workingSaturdays || DEFAULT_WORKING_SATURDAYS;
-        const isWorkingSat = isSat && workingSats.includes(dateStr);
-
-        let initialStatus: WorkStatus = "work";
-        if (matchingHoliday) {
-          initialStatus = "public_holiday";
-        } else if (isSun) {
-          initialStatus = "off";
-        } else if (isSat && !isWorkingSat) {
-          initialStatus = "off"; // Non-working Saturday (เสาร์เว้นเสาร์)
-        }
-
         const savedItem = savedMap[d];
+        const defaultRow = buildDefaultRow(d);
         if (savedItem && (!savedItem.dateStr || savedItem.dateStr === dateStr)) {
           logs.push({
             ...savedItem,
             day: d,
             dateStr,
-            note: savedItem.note ?? (matchingHoliday ? matchingHoliday.name : undefined),
+            note: savedItem.note ?? defaultRow.note,
           });
         } else {
-          logs.push({
-            day: d,
-            dateStr,
-            status: initialStatus,
-            isNightShift: false,
-            ot15Hours: 0,
-            ot10Hours: 0,
-            ot30Hours: 0,
-            note: matchingHoliday ? matchingHoliday.name : undefined,
-          });
+          logs.push(defaultRow);
         }
       }
 
       if (isMounted) {
+        isDailyLogsDirtyRef.current = false;
         setDailyLogs(logs);
+        setLoadedDailyLogsKey(`${userPrefix}_${targetPeriodKey}`);
       }
     }
 
@@ -1243,38 +1499,246 @@ export default function SalaryCalculatorManager({
     return () => {
       isMounted = false;
     };
-  }, [selectedMonth, decemberPeriod, config.publicHolidays, currentMonthStorageKey, currentUser, isDecember]);
+  }, [selectedMonth, decemberPeriod, config.publicHolidays, config.workingSaturdays, currentMonthStorageKey, currentUser, isDecember]);
 
-  // Guard dailyLogs matching selected month before persisting to avoid month-change race conditions
+  // Guard dailyLogs matching selected month AND active period before persisting to avoid race conditions
   const isDailyLogsMatchingSelectedMonth = useMemo(() => {
     if (!dailyLogs || dailyLogs.length === 0) return false;
-    return dailyLogs[0]?.dateStr?.startsWith(selectedMonth) ?? false;
-  }, [dailyLogs, selectedMonth]);
+    if (!dailyLogs.every((row) => row?.dateStr?.startsWith(selectedMonth))) return false;
+    if (isDecember) {
+      if (decemberPeriod === "p1") {
+        return dailyLogs.every((row) => row.day >= 1 && row.day <= 20) && dailyLogs.length === 20;
+      }
+      if (decemberPeriod === "p2") {
+        return dailyLogs.every((row) => row.day >= 21 && row.day <= 31) && dailyLogs.length === 11;
+      }
+      return dailyLogs.length === 31;
+    }
+    return true;
+  }, [dailyLogs, selectedMonth, isDecember, decemberPeriod]);
 
-  // Persist dailyLogs to localStorage AND Firestore (with 400ms debounce for smooth editing)
+  // Keep in-memory cache in sync when user edits a December period so rapid tab switching stays instant
+  const userCachePrefix = (currentUser || "default").toLowerCase().trim();
+  const fullLoadedKey = `${userCachePrefix}_${activePeriodKey}`;
+
+  const syncDecemberMemoryAndLocal = (
+    updatedLogs: DailyAttendance[],
+    suffix: "full" | "p1" | "p2",
+    updatedAtMs: number
+  ) => {
+    if (!isDecember || !selectedMonth) return;
+    const fullKey = `${selectedMonth}_full`;
+    const p1Key = `${selectedMonth}_p1`;
+    const p2Key = `${selectedMonth}_p2`;
+
+    let fullLogs: DailyAttendance[] = [];
+    if (suffix === "full") {
+      fullLogs = [...updatedLogs].sort((a, b) => a.day - b.day);
+    } else {
+      const existingFull = decemberMemoryCacheRef.current[`${userCachePrefix}_${fullKey}`]?.logs;
+      const byDay: Record<number, DailyAttendance> = {};
+      if (Array.isArray(existingFull)) {
+        existingFull.forEach((r) => {
+          byDay[r.day] = r;
+        });
+      } else {
+        const savedFullStr = localStorage.getItem(buildStorageKeyForPeriod(selectedMonth, "full"));
+        if (savedFullStr) {
+          try {
+            const parsed: DailyAttendance[] = JSON.parse(savedFullStr);
+            if (Array.isArray(parsed)) {
+              parsed.forEach((r) => {
+                byDay[r.day] = r;
+              });
+            }
+          } catch (e) {
+            console.error(e);
+          }
+        }
+      }
+      updatedLogs.forEach((r) => {
+        byDay[r.day] = r;
+      });
+      fullLogs = Object.values(byDay).sort((a, b) => a.day - b.day);
+    }
+
+    const p1Logs = fullLogs.filter((r) => r.day >= 1 && r.day <= 20);
+    const p2Logs = fullLogs.filter((r) => r.day >= 21 && r.day <= 31);
+
+    if (fullLogs.length === 31) {
+      decemberMemoryCacheRef.current[`${userCachePrefix}_${fullKey}`] = { logs: fullLogs, updatedAtMs };
+      localStorage.setItem(buildStorageKeyForPeriod(selectedMonth, "full"), JSON.stringify(fullLogs));
+    }
+    if (p1Logs.length === 20) {
+      decemberMemoryCacheRef.current[`${userCachePrefix}_${p1Key}`] = { logs: p1Logs, updatedAtMs };
+      localStorage.setItem(buildStorageKeyForPeriod(selectedMonth, "p1"), JSON.stringify(p1Logs));
+    }
+    if (p2Logs.length === 11) {
+      decemberMemoryCacheRef.current[`${userCachePrefix}_${p2Key}`] = { logs: p2Logs, updatedAtMs };
+      localStorage.setItem(buildStorageKeyForPeriod(selectedMonth, "p2"), JSON.stringify(p2Logs));
+    }
+  };
+
+  // Flush any debounced daily log write immediately when switching month/period/user or unmounting
   useEffect(() => {
-    if (!selectedMonth || dailyLogs.length === 0 || !isDailyLogsMatchingSelectedMonth) return;
-    localStorage.setItem(currentMonthStorageKey, JSON.stringify(dailyLogs));
+    return () => {
+      if (pendingDailyLogFlushRef.current) {
+        const flush = pendingDailyLogFlushRef.current;
+        pendingDailyLogFlushRef.current = null;
+        flush();
+      }
+    };
+  }, [fullLoadedKey]);
 
-    if (currentUser) {
+  // Persist dailyLogs ONLY after user edits (dirty flag) AND active period matches loaded period
+  useEffect(() => {
+    if (!selectedMonth || dailyLogs.length === 0) return;
+    if (loadedDailyLogsKey !== fullLoadedKey) return;
+    if (!isDailyLogsMatchingSelectedMonth) return;
+    if (!isDailyLogsDirtyRef.current) return;
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const monthSnapshot = selectedMonth;
+    const suffixSnapshot: "full" | "p1" | "p2" = activePeriodSuffix;
+    const periodKeySnapshot = activePeriodKey;
+    const logsSnapshot = dailyLogs;
+    const userSnapshot = currentUser;
+    const userPrefixSnapshot = userCachePrefix;
+    const isDecSnapshot = isDecember;
+
+    if (isDecSnapshot) {
+      syncDecemberMemoryAndLocal(logsSnapshot, suffixSnapshot, nowMs);
+    } else {
+      localStorage.setItem(currentMonthStorageKey, JSON.stringify(logsSnapshot));
+    }
+
+    if (userSnapshot) {
       setSyncStatus("saving");
-      const timer = setTimeout(async () => {
+      const executeSave = async () => {
+        isDailyLogsDirtyRef.current = false;
         try {
-          const uId = currentUser.toLowerCase().trim();
-          const periodKey = `${selectedMonth}_${isDecember ? decemberPeriod : "full"}`;
-          await setDoc(doc(db, "users", uId, "salary_daily_logs", periodKey), {
-            logs: cleanObjectForFirestore(dailyLogs),
-            updatedAt: new Date().toISOString(),
-          });
+          const uId = userSnapshot.toLowerCase().trim();
+          const cleanedLogs = cleanObjectForFirestore(logsSnapshot);
+
+          if (isDecSnapshot) {
+            const fullKey = `${monthSnapshot}_full`;
+            const p1Key = `${monthSnapshot}_p1`;
+            const p2Key = `${monthSnapshot}_p2`;
+
+            let fullLogsToSave: DailyAttendance[] | null = null;
+            if (suffixSnapshot === "full") {
+              fullLogsToSave = cleanedLogs;
+            } else {
+              const cachedFull = decemberMemoryCacheRef.current[`${userPrefixSnapshot}_${fullKey}`]?.logs;
+              if (cachedFull && cachedFull.length === 31) {
+                const byDay: Record<number, DailyAttendance> = {};
+                cachedFull.forEach((r) => {
+                  byDay[r.day] = r;
+                });
+                cleanedLogs.forEach((r) => {
+                  byDay[r.day] = r;
+                });
+                fullLogsToSave = cleanObjectForFirestore(
+                  Object.values(byDay).sort((a, b) => a.day - b.day)
+                );
+              } else {
+                const fullSnap = await getDoc(doc(db, "users", uId, "salary_daily_logs", fullKey));
+                if (fullSnap.exists()) {
+                  const fullData = fullSnap.data();
+                  if (fullData && Array.isArray(fullData.logs)) {
+                    const byDay: Record<number, DailyAttendance> = {};
+                    fullData.logs.forEach((r: DailyAttendance) => {
+                      if (r && typeof r.day === "number") byDay[r.day] = r;
+                    });
+                    cleanedLogs.forEach((r) => {
+                      byDay[r.day] = r;
+                    });
+                    fullLogsToSave = cleanObjectForFirestore(
+                      Object.values(byDay).sort((a, b) => a.day - b.day)
+                    );
+                  }
+                }
+              }
+            }
+
+            const writes: Promise<void>[] = [
+              setDoc(doc(db, "users", uId, "salary_daily_logs", periodKeySnapshot), {
+                logs: cleanedLogs,
+                updatedAt: nowIso,
+              }),
+            ];
+
+            if (fullLogsToSave && fullLogsToSave.length === 31) {
+              if (suffixSnapshot !== "full") {
+                writes.push(
+                  setDoc(doc(db, "users", uId, "salary_daily_logs", fullKey), {
+                    logs: fullLogsToSave,
+                    updatedAt: nowIso,
+                  })
+                );
+              } else {
+                const p1Slice = fullLogsToSave.filter((r) => r.day >= 1 && r.day <= 20);
+                const p2Slice = fullLogsToSave.filter((r) => r.day >= 21 && r.day <= 31);
+                if (p1Slice.length === 20) {
+                  writes.push(
+                    setDoc(doc(db, "users", uId, "salary_daily_logs", p1Key), {
+                      logs: p1Slice,
+                      updatedAt: nowIso,
+                    })
+                  );
+                }
+                if (p2Slice.length === 11) {
+                  writes.push(
+                    setDoc(doc(db, "users", uId, "salary_daily_logs", p2Key), {
+                      logs: p2Slice,
+                      updatedAt: nowIso,
+                    })
+                  );
+                }
+              }
+            }
+
+            await Promise.all(writes);
+          } else {
+            await setDoc(doc(db, "users", uId, "salary_daily_logs", periodKeySnapshot), {
+              logs: cleanedLogs,
+              updatedAt: nowIso,
+            });
+          }
           setSyncStatus("synced");
         } catch (e) {
           console.error("Error saving daily logs to Firestore:", e);
+          isDailyLogsDirtyRef.current = true;
           setSyncStatus("error");
         }
+      };
+
+      pendingDailyLogFlushRef.current = () => {
+        void executeSave();
+      };
+
+      const timer = setTimeout(() => {
+        pendingDailyLogFlushRef.current = null;
+        void executeSave();
       }, 400);
       return () => clearTimeout(timer);
+    } else {
+      isDailyLogsDirtyRef.current = false;
     }
-  }, [dailyLogs, currentMonthStorageKey, selectedMonth, currentUser, isDecember, decemberPeriod]);
+  }, [
+    dailyLogs,
+    currentMonthStorageKey,
+    selectedMonth,
+    currentUser,
+    userCachePrefix,
+    isDecember,
+    activePeriodSuffix,
+    activePeriodKey,
+    fullLoadedKey,
+    loadedDailyLogsKey,
+    isDailyLogsMatchingSelectedMonth,
+  ]);
 
   // Keep quick clock target date synced to today (if inside active period) or first row
   useEffect(() => {
@@ -1287,10 +1751,86 @@ export default function SalaryCalculatorManager({
     }
   }, [dailyLogs, quickClockDate]);
 
+  const isLeaveStatus = (status: WorkStatus): boolean =>
+    status === "personal_leave" ||
+    status === "sick_leave" ||
+    status === "vacation_leave" ||
+    status === "personal_leave_unpaid" ||
+    status === "sick_leave_unpaid";
+
+  const getConfiguredShiftsList = () =>
+    config.workShifts && config.workShifts.length > 0 ? config.workShifts : DEFAULT_WORK_SHIFTS;
+
+  const getDefaultShiftDef = () => {
+    const list = getConfiguredShiftsList();
+    return list.find((s) => s.isDefault) || list[0];
+  };
+
   const updateDailyLogRow = (idx: number, patch: Partial<DailyAttendance>) => {
+    isDailyLogsDirtyRef.current = true;
     setDailyLogs((prev) =>
       prev.map((row, i) => (i === idx ? { ...row, ...patch } : row))
     );
+  };
+
+  // Auto-adjust status, shift, and rounded-down OT (0.5h steps) when clock-in/out time changes
+  const applyClockTimeChange = (
+    idx: number,
+    mode: "in" | "out",
+    newTime?: string
+  ): { autoStatusNote?: string; otSummary?: string } => {
+    const row = dailyLogs[idx];
+    if (!row) return {};
+
+    const nextIn = mode === "in" ? newTime : row.checkInTime;
+    const nextOut = mode === "out" ? newTime : row.checkOutTime;
+    const patch: Partial<DailyAttendance> =
+      mode === "in" ? { checkInTime: newTime } : { checkOutTime: newTime };
+
+    let nextStatus: WorkStatus = row.status;
+    let autoStatusNote: string | undefined;
+    let nextShiftCode = row.shiftCode;
+    let nextIsNightShift = row.isNightShift;
+
+    const shifts = getConfiguredShiftsList();
+    const defaultShift = getDefaultShiftDef();
+
+    if (newTime) {
+      // Clocking in/out on a leave or absent day switches it automatically to มาทำงาน
+      if (isLeaveStatus(row.status) || row.status === "absent") {
+        nextStatus = "work";
+        patch.status = "work";
+        autoStatusNote = "ปรับสถานะเป็น มาทำงาน อัตโนมัติ";
+      }
+      // Assign default shift if previously OFF or unset
+      if (!row.shiftCode || row.shiftCode === "OFF") {
+        if (defaultShift) {
+          nextShiftCode = defaultShift.code;
+          nextIsNightShift = defaultShift.isNightShift;
+          patch.shiftCode = defaultShift.code;
+          patch.isNightShift = defaultShift.isNightShift;
+        }
+      }
+    }
+
+    let otSummary: string | undefined;
+    if (nextIn && nextOut) {
+      const shiftDef =
+        shifts.find((s) => s.code === nextShiftCode) ||
+        (nextIsNightShift
+          ? shifts.find((s) => s.isNightShift) || defaultShift
+          : defaultShift);
+      const calc = calculateOtFromShift(nextIn, nextOut, shiftDef, nextStatus);
+      if (calc) {
+        patch.ot10Hours = calc.ot10Hours;
+        patch.ot15Hours = calc.ot15Hours;
+        patch.ot30Hours = calc.ot30Hours;
+        otSummary = calc.summary;
+      }
+    }
+
+    updateDailyLogRow(idx, patch);
+    return { autoStatusNote, otSummary };
   };
 
   const handleQuickClock = (mode: "in" | "out", targetDateStr?: string) => {
@@ -1302,20 +1842,189 @@ export default function SalaryCalculatorManager({
     }
     const nowTime = getNowHHmm();
     const row = dailyLogs[idx];
+    const { autoStatusNote, otSummary } = applyClockTimeChange(idx, mode, nowTime);
+    const extras = [otSummary, autoStatusNote].filter(Boolean).join(" • ");
     if (mode === "in") {
-      updateDailyLogRow(idx, { checkInTime: nowTime });
       setAttendanceFeedback({
         type: "success",
-        text: `ลงเวลาเข้างาน วันที่ ${row.day} เวลา ${nowTime} น. เรียบร้อยแล้ว`,
+        text: `ลงเวลาเข้างาน วันที่ ${row.day} เวลา ${nowTime} น.${extras ? ` (${extras})` : ""}`,
       });
     } else {
-      updateDailyLogRow(idx, { checkOutTime: nowTime });
       const dur = calculateShiftDuration(row.checkInTime, nowTime);
+      const durText = dur ? `รวม ${dur.label}` : "";
+      const info = [durText, extras].filter(Boolean).join(" • ");
       setAttendanceFeedback({
         type: "success",
-        text: dur
-          ? `ลงเวลาเลิกงาน วันที่ ${row.day} เวลา ${nowTime} น. (รวม ${dur.label})`
-          : `ลงเวลาเลิกงาน วันที่ ${row.day} เวลา ${nowTime} น. เรียบร้อยแล้ว`,
+        text: `ลงเวลาเลิกงาน วันที่ ${row.day} เวลา ${nowTime} น.${info ? ` (${info})` : ""}`,
+      });
+    }
+  };
+
+  const openLeaveRequestModal = (defaultDateStr?: string) => {
+    setLeaveReqError(null);
+    const quotas = Array.isArray(config.leaveQuotas) ? config.leaveQuotas : DEFAULT_LEAVE_QUOTAS;
+    const preferred =
+      quotas.find((q) => q.linkedStatus === "vacation_leave") ||
+      quotas[0];
+    setLeaveReqOptionKey(preferred ? `quota:${preferred.id}` : `unpaid:${UNPAID_LEAVE_OPTIONS[0].key}`);
+    setLeaveReqDate(defaultDateStr || quickClockDate || getTodayDateStr());
+    setLeaveReqHours(8);
+    setLeaveReqReason("");
+    setIsLeaveReqModalOpen(true);
+  };
+
+  const handleSubmitLeaveRequest = (e: React.FormEvent) => {
+    e.preventDefault();
+    setLeaveReqError(null);
+    if (!leaveReqOptionKey) {
+      setLeaveReqError("กรุณาเลือกประเภทการลา");
+      return;
+    }
+    if (!leaveReqDate) {
+      setLeaveReqError("กรุณาเลือกวันที่ต้องการลา");
+      return;
+    }
+    const hrs = Number(leaveReqHours);
+    if (!Number.isFinite(hrs) || hrs <= 0) {
+      setLeaveReqError("กรุณาระบุจำนวนชั่วโมงที่มากกว่า 0");
+      return;
+    }
+
+    const quotas = Array.isArray(config.leaveQuotas) ? config.leaveQuotas : DEFAULT_LEAVE_QUOTAS;
+    const existingRequests = Array.isArray(config.leaveRequests) ? config.leaveRequests : [];
+    const reasonText = leaveReqReason.trim();
+
+    let nextQuotas = quotas;
+    let newReq: LeaveRequestItem;
+
+    if (leaveReqOptionKey.startsWith("quota:")) {
+      const qId = leaveReqOptionKey.slice("quota:".length);
+      const quota = quotas.find((q) => q.id === qId);
+      if (!quota) {
+        setLeaveReqError("ไม่พบสิทธิ์วันลาที่เลือก");
+        return;
+      }
+      const remaining = Math.max(0, Number(quota.initialHours || 0) - Number(quota.usedHours || 0));
+      if (hrs > remaining) {
+        setLeaveReqError(`สิทธิ์ "${quota.name}" คงเหลือ ${remaining} ชม. ไม่พอสำหรับขอลา ${hrs} ชม.`);
+        return;
+      }
+      const mappedStatus: LeaveRequestStatus =
+        quota.linkedStatus === "shifted_holiday" ||
+        quota.linkedStatus === "vacation_leave" ||
+        quota.linkedStatus === "personal_leave" ||
+        quota.linkedStatus === "sick_leave"
+          ? quota.linkedStatus
+          : "personal_leave";
+
+      nextQuotas = quotas.map((q) =>
+        q.id === qId
+          ? { ...q, usedHours: Number(((Number(q.usedHours) || 0) + hrs).toFixed(2)) }
+          : q
+      );
+
+      newReq = {
+        id: `lr_${Date.now()}`,
+        quotaId: qId,
+        leaveTypeName: quota.name,
+        status: mappedStatus,
+        isPaid: true,
+        deductFromQuota: true,
+        dateStr: leaveReqDate,
+        hours: hrs,
+        reason: reasonText || undefined,
+        createdAt: new Date().toISOString(),
+      };
+    } else {
+      const uKey = leaveReqOptionKey.slice("unpaid:".length);
+      const opt = UNPAID_LEAVE_OPTIONS.find((o) => o.key === uKey);
+      if (!opt) {
+        setLeaveReqError("ไม่พบประเภทการลาไม่รับค่าจ้างที่เลือก");
+        return;
+      }
+      newReq = {
+        id: `lr_${Date.now()}`,
+        leaveTypeName: opt.name,
+        status: opt.status,
+        isPaid: false,
+        deductFromQuota: false,
+        dateStr: leaveReqDate,
+        hours: hrs,
+        reason: reasonText || undefined,
+        createdAt: new Date().toISOString(),
+      };
+    }
+
+    void handleSavePartialConfig({
+      leaveQuotas: nextQuotas,
+      leaveRequests: [newReq, ...existingRequests],
+    });
+
+    // Update matching day row if it is in the currently loaded period
+    const rowIdx = dailyLogs.findIndex((l) => l.dateStr === leaveReqDate);
+    if (rowIdx !== -1) {
+      updateDailyLogRow(rowIdx, {
+        status: newReq.status,
+        shiftCode: "OFF",
+        isNightShift: false,
+        checkInTime: undefined,
+        checkOutTime: undefined,
+        ot10Hours: 0,
+        ot15Hours: 0,
+        ot30Hours: 0,
+        note: `${newReq.leaveTypeName} (${hrs} ชม.)${reasonText ? ` - ${reasonText}` : ""}`,
+      });
+    }
+
+    setIsLeaveReqModalOpen(false);
+    const deductText = newReq.deductFromQuota
+      ? `หักสิทธิ์แล้ว -${hrs} ชม.`
+      : "ไม่รับค่าจ้าง • ไม่หักสิทธิ์วันลาคงเหลือ";
+    const syncText =
+      rowIdx !== -1 ? "และอัปเดตตารางลงเวลาแล้ว" : "(เลือกดูเดือน/งวดที่ตรงกับวันที่เพื่อแสดงในตาราง)";
+    setAttendanceFeedback({
+      type: "success",
+      text: `บันทึกขอใช้ลา "${newReq.leaveTypeName}" วันที่ ${formatShortThaiDate(leaveReqDate)} (${hrs} ชม.) • ${deductText} ${syncText}`,
+    });
+  };
+
+  const handleCancelLeaveRequest = (req: LeaveRequestItem) => {
+    const quotas = Array.isArray(config.leaveQuotas) ? config.leaveQuotas : DEFAULT_LEAVE_QUOTAS;
+    const existingRequests = Array.isArray(config.leaveRequests) ? config.leaveRequests : [];
+
+    const nextQuotas =
+      req.deductFromQuota && req.quotaId
+        ? quotas.map((q) =>
+            q.id === req.quotaId
+              ? { ...q, usedHours: Math.max(0, Number(((Number(q.usedHours) || 0) - req.hours).toFixed(2))) }
+              : q
+          )
+        : quotas;
+
+    void handleSavePartialConfig({
+      leaveQuotas: nextQuotas,
+      leaveRequests: existingRequests.filter((r) => r.id !== req.id),
+    });
+
+    const rowIdx = dailyLogs.findIndex((l) => l.dateStr === req.dateStr);
+    if (rowIdx !== -1 && dailyLogs[rowIdx].status === req.status) {
+      const [y, m, d] = req.dateStr.split("-").map(Number);
+      const dayOfWeek = new Date(y, m - 1, d).getDay();
+      const matchingHoliday = config.publicHolidays.find((h) => h.dateStr === req.dateStr);
+      const isSun = dayOfWeek === 0;
+      const isSat = dayOfWeek === 6;
+      const workingSats = config.workingSaturdays || DEFAULT_WORKING_SATURDAYS;
+      const restoredStatus: WorkStatus = matchingHoliday
+        ? "public_holiday"
+        : isSun || (isSat && !workingSats.includes(req.dateStr))
+          ? "off"
+          : "work";
+      const defaultShift = getDefaultShiftDef();
+      updateDailyLogRow(rowIdx, {
+        status: restoredStatus,
+        shiftCode: restoredStatus === "work" ? defaultShift?.code : "OFF",
+        isNightShift: restoredStatus === "work" ? !!defaultShift?.isNightShift : false,
+        note: matchingHoliday ? matchingHoliday.name : undefined,
       });
     }
   };
@@ -1381,6 +2090,7 @@ export default function SalaryCalculatorManager({
     const holLabel = `สลับไปหยุด ${formatShortThaiDate(workRow.dateStr)}${reasonText ? ` (${reasonText})` : ""}`;
     const workLabel = `หยุดชดเชยจาก ${formatShortThaiDate(holRow.dateStr)}${reasonText ? ` (${reasonText})` : ""}`;
 
+    isDailyLogsDirtyRef.current = true;
     setDailyLogs((prev) =>
       prev.map((row) => {
         if (row.dateStr === holRow.dateStr) {
@@ -1419,6 +2129,7 @@ export default function SalaryCalculatorManager({
     if (!target || !target.swappedWithDate) return;
     const partnerDate = target.swappedWithDate;
 
+    isDailyLogsDirtyRef.current = true;
     setDailyLogs((prev) =>
       prev.map((row) => {
         if (row.dateStr === targetDateStr || row.dateStr === partnerDate) {
@@ -1461,13 +2172,13 @@ export default function SalaryCalculatorManager({
     let shiftHoliday = 0;
 
     dailyLogs.forEach((log) => {
-      const isNormalWork = log.status === "work";
+      const isNormalWork = log.status === "work" || log.status === "compensatory_work";
       const isHolidayOrOff = log.status === "off" || log.status === "public_holiday" || log.status === "shifted_holiday";
       const totalOtHoursInDay = (log.ot10Hours || 0) + (log.ot15Hours || 0) + (log.ot30Hours || 0);
       const workedOnHoliday = isHolidayOrOff && totalOtHoursInDay > 0;
 
-      // Rule: Travel allowance & Meal allowance are earned on normal work days AND when coming in to work/OT on holidays/off days!
-      // Leave days (ลากิจ/ลาป่วย/ลาพักร้อน) and unworked holiday days DO NOT get travel or meal allowance.
+      // Rule: Travel allowance & Meal allowance are earned on normal/compensatory work days AND when coming in to work/OT on holidays/off days.
+      // Leave days (ลากิจ/ลาป่วย/ลาพักร้อน), absent days (ขาดงาน), and unworked holiday days DO NOT get travel or meal allowance.
       if (isNormalWork || workedOnHoliday) {
         totalAllowanceDays++;
       }
@@ -2253,6 +2964,8 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
     switch (status) {
       case "work":
         return <span className="px-2.5 py-1 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-xl font-bold text-xs flex items-center gap-1">🟢 มาทำงาน</span>;
+      case "compensatory_work":
+        return <span className="px-2.5 py-1 bg-teal-500/20 text-teal-300 border border-teal-500/30 rounded-xl font-bold text-xs flex items-center gap-1">🔄 ทำงานทดแทนวันหยุด</span>;
       case "off":
         return <span className="px-2.5 py-1 bg-slate-800 text-slate-400 border border-white/10 rounded-xl font-bold text-xs flex items-center gap-1">⚪️ หยุดประจำสัปดาห์</span>;
       case "public_holiday":
@@ -2265,6 +2978,12 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
         return <span className="px-2.5 py-1 bg-blue-500/20 text-blue-300 border border-blue-500/30 rounded-xl font-bold text-xs flex items-center gap-1">🔵 ลาป่วย</span>;
       case "vacation_leave":
         return <span className="px-2.5 py-1 bg-purple-500/20 text-purple-300 border border-purple-500/30 rounded-xl font-bold text-xs flex items-center gap-1">🟣 ลาพักร้อน</span>;
+      case "personal_leave_unpaid":
+        return <span className="px-2.5 py-1 bg-orange-500/20 text-orange-300 border border-orange-500/30 rounded-xl font-bold text-xs flex items-center gap-1">🟠 ลากิจ (ไม่รับค่าจ้าง)</span>;
+      case "sick_leave_unpaid":
+        return <span className="px-2.5 py-1 bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 rounded-xl font-bold text-xs flex items-center gap-1">🔷 ลาป่วย (ไม่รับค่าจ้าง)</span>;
+      case "absent":
+        return <span className="px-2.5 py-1 bg-red-500/20 text-red-300 border border-red-500/30 rounded-xl font-bold text-xs flex items-center gap-1">⛔️ ขาดงาน</span>;
       default:
         return null;
     }
@@ -2421,6 +3140,18 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
             >
               <Calendar className="w-4 h-4 text-emerald-400" />
               <span>ตารางลงเวลาประจำวัน</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("rules")}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+                activeTab === "rules"
+                  ? "bg-indigo-600 text-white shadow-md"
+                  : "bg-white/5 text-slate-400 hover:text-white"
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4 text-amber-400" />
+              <span>กะงาน & สิทธิ์ลา / กฎถาวร</span>
             </button>
             <button
               type="button"
@@ -3331,7 +4062,41 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
             </div>
           </div>
 
-          {/* Quick Clock-In / Clock-Out / Swap Holiday Bar */}
+          {/* Active Default Shift Info Strip */}
+          {(() => {
+            const shifts = config.workShifts && config.workShifts.length > 0 ? config.workShifts : DEFAULT_WORK_SHIFTS;
+            const defaultShift = shifts.find((s) => s.isDefault) || shifts[0];
+            if (!defaultShift) return null;
+            return (
+              <div className="bg-sky-500/10 border border-sky-500/25 rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2 text-sky-100">
+                  <span className="px-2 py-0.5 bg-sky-500/20 border border-sky-500/35 rounded-lg font-black text-sky-200">
+                    กะปกติ: {defaultShift.code}
+                  </span>
+                  <span>
+                    {defaultShift.startTime}–{defaultShift.endTime}
+                  </span>
+                  {defaultShift.breaks?.length > 0 && (
+                    <span className="text-sky-200/80">
+                      • เบรค {defaultShift.breaks.map((b) => `${b.start}-${b.end}`).join(", ")}
+                    </span>
+                  )}
+                  <span className="text-amber-200 font-semibold">
+                    • OT นับหลัง {defaultShift.otStartTime} (ปัดลงทีละ 0.5 ชม.)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("rules")}
+                  className="text-[11px] font-bold text-sky-300 hover:text-white underline underline-offset-2 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
+                >
+                  จัดการกะงาน / สิทธิ์ลา / กฎถาวร
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* Quick Clock-In / Clock-Out / Swap Holiday / Leave Request Bar */}
           {dailyLogs.length > 0 && (
             <div className="bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5">
@@ -3369,7 +4134,7 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                 <button
                   type="button"
                   onClick={() => handleQuickClock("in")}
-                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm"
+                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm whitespace-nowrap"
                 >
                   <LogIn className="w-3.5 h-3.5" />
                   ลงเวลาเข้างาน
@@ -3377,7 +4142,7 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                 <button
                   type="button"
                   onClick={() => handleQuickClock("out")}
-                  className="px-3.5 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm"
+                  className="px-3.5 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm whitespace-nowrap"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   ลงเวลาเลิกงาน
@@ -3385,10 +4150,18 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                 <button
                   type="button"
                   onClick={() => openSwapHolidayModal()}
-                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm"
+                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm whitespace-nowrap"
                 >
                   <Repeat className="w-3.5 h-3.5" />
                   เลือกสลับวันหยุด
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openLeaveRequestModal(quickClockDate)}
+                  className="px-3.5 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm whitespace-nowrap"
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  ขอใช้ลา
                 </button>
               </div>
             </div>
@@ -3422,13 +4195,13 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
           )}
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[960px]">
+            <table className="w-full text-left border-collapse min-w-[1160px]">
               <thead>
                 <tr className="border-b border-white/10 text-[11px] text-slate-400 font-bold uppercase tracking-wider">
                   <th className="py-2.5 px-3">วันที่</th>
                   <th className="py-2.5 px-3">สถานะการทำงาน / ลา / วันหยุด</th>
                   <th className="py-2.5 px-3">เวลาเข้า / เลิกงาน</th>
-                  <th className="py-2.5 px-3">เข้ากะดึก</th>
+                  <th className="py-2.5 px-3">กะการทำงาน</th>
                   <th className="py-2.5 px-3">OT 1.5 (ปกติ)</th>
                   <th className="py-2.5 px-3">OT 1.0 / OT 3.0 (วันหยุด)</th>
                   <th className="py-2.5 px-3">สวัสดิการประจำวัน & ค่าข้าว OT</th>
@@ -3439,13 +4212,56 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                   const totalOtInDay = (log.ot15Hours || 0) + (log.ot30Hours || 0);
                   const isOtMealQualify = totalOtInDay >= 2.5;
 
-                  const isLeaveDay = log.status === "personal_leave" || log.status === "sick_leave" || log.status === "vacation_leave";
-                  const isHolidayOrOff = log.status === "off" || log.status === "public_holiday" || log.status === "shifted_holiday";
-                  const totalOtHoursInDay = (log.ot10Hours || 0) + (log.ot15Hours || 0) + (log.ot30Hours || 0);
+                  const isPaidLeaveDay =
+                    log.status === "personal_leave" ||
+                    log.status === "sick_leave" ||
+                    log.status === "vacation_leave";
+                  const isUnpaidLeaveDay =
+                    log.status === "personal_leave_unpaid" ||
+                    log.status === "sick_leave_unpaid";
+                  const isLeaveDay = isPaidLeaveDay || isUnpaidLeaveDay;
+                  const isAbsentDay = log.status === "absent";
+                  const isCompensatoryWork = log.status === "compensatory_work";
+                  const isHolidayOrOff =
+                    log.status === "off" ||
+                    log.status === "public_holiday" ||
+                    log.status === "shifted_holiday";
+                  const totalOtHoursInDay =
+                    (log.ot10Hours || 0) + (log.ot15Hours || 0) + (log.ot30Hours || 0);
                   const workedOnHoliday = isHolidayOrOff && totalOtHoursInDay > 0;
-                  const isNormalWork = log.status === "work";
+                  const isNormalWork = log.status === "work" || isCompensatoryWork;
                   const shiftDuration = calculateShiftDuration(log.checkInTime, log.checkOutTime);
                   const isToday = log.dateStr === getTodayDateStr();
+
+                  const configuredShifts =
+                    config.workShifts && config.workShifts.length > 0
+                      ? config.workShifts
+                      : DEFAULT_WORK_SHIFTS;
+                  const defaultShift =
+                    configuredShifts.find((s) => s.isDefault) || configuredShifts[0];
+                  const isImplicitOff =
+                    log.shiftCode === "OFF" ||
+                    (!log.shiftCode &&
+                      !log.checkInTime &&
+                      !log.checkOutTime &&
+                      (isHolidayOrOff || isLeaveDay || isAbsentDay));
+                  const activeShift = isImplicitOff
+                    ? undefined
+                    : configuredShifts.find((s) => s.code === log.shiftCode) ||
+                      (log.isNightShift
+                        ? configuredShifts.find((s) => s.isNightShift) || defaultShift
+                        : defaultShift);
+                  const otSuggestion = calculateOtFromShift(
+                    log.checkInTime,
+                    log.checkOutTime,
+                    activeShift,
+                    log.status
+                  );
+                  const hasOtDiff =
+                    !!otSuggestion &&
+                    (Math.abs((log.ot15Hours || 0) - otSuggestion.ot15Hours) > 0.01 ||
+                      Math.abs((log.ot10Hours || 0) - otSuggestion.ot10Hours) > 0.01 ||
+                      Math.abs((log.ot30Hours || 0) - otSuggestion.ot30Hours) > 0.01);
 
                   return (
                     <tr
@@ -3455,17 +4271,23 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                           ? "bg-rose-500/10"
                           : log.status === "shifted_holiday"
                             ? "bg-indigo-500/10"
-                            : log.status === "off"
-                              ? "bg-slate-800/30"
-                              : isToday
-                                ? "bg-emerald-500/5"
-                                : ""
+                            : isAbsentDay
+                              ? "bg-red-500/10"
+                              : isUnpaidLeaveDay
+                                ? "bg-orange-500/5"
+                                : isCompensatoryWork
+                                  ? "bg-teal-500/10"
+                                  : log.status === "off"
+                                    ? "bg-slate-800/30"
+                                    : isToday
+                                      ? "bg-emerald-500/5"
+                                      : ""
                       }`}
                     >
                       <td className="py-2 px-3 font-bold text-white align-top">
                         <div className="flex flex-col gap-1">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span>วันที่ {log.day}</span>
+                            <span className="whitespace-nowrap">วันที่ {log.day}</span>
                             {isToday && (
                               <span className="text-[9px] px-1.5 py-0.5 bg-emerald-500/20 text-emerald-300 rounded border border-emerald-500/30">
                                 วันนี้
@@ -3485,17 +4307,39 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                           <select
                             value={log.status}
                             onChange={(e) => {
-                              updateDailyLogRow(idx, { status: e.target.value as WorkStatus });
+                              const nextStatus = e.target.value as WorkStatus;
+                              const nextIsNonWork =
+                                nextStatus === "off" ||
+                                nextStatus === "public_holiday" ||
+                                nextStatus === "shifted_holiday" ||
+                                nextStatus === "absent" ||
+                                isLeaveStatus(nextStatus);
+                              const patch: Partial<DailyAttendance> = { status: nextStatus };
+                              if (nextIsNonWork && !log.checkInTime && !log.checkOutTime) {
+                                patch.shiftCode = "OFF";
+                                patch.isNightShift = false;
+                              } else if (
+                                (nextStatus === "work" || nextStatus === "compensatory_work") &&
+                                (!log.shiftCode || log.shiftCode === "OFF")
+                              ) {
+                                patch.shiftCode = defaultShift?.code;
+                                patch.isNightShift = !!defaultShift?.isNightShift;
+                              }
+                              updateDailyLogRow(idx, patch);
                             }}
                             className="bg-[#1e293b] border border-white/10 rounded-xl px-2.5 py-1.5 text-white font-bold text-xs focus:outline-hidden cursor-pointer"
                           >
                             <option value="work">🟢 มาทำงาน</option>
+                            <option value="compensatory_work">🔄 ทำงานทดแทนวันหยุด</option>
                             <option value="off">⚪️ วันหยุดประจำสัปดาห์</option>
                             <option value="public_holiday">🚩 วันหยุดนักขัตฤกษ์</option>
                             <option value="shifted_holiday">🔁 ปรับเลื่อนวันหยุด / ชดเชย</option>
-                            <option value="personal_leave">🟡 ลากิจ</option>
-                            <option value="sick_leave">🔵 ลาป่วย</option>
-                            <option value="vacation_leave">🟣 ลาพักร้อน</option>
+                            <option value="personal_leave">🟡 ลากิจ (หักสิทธิ์)</option>
+                            <option value="sick_leave">🔵 ลาป่วย (หักสิทธิ์)</option>
+                            <option value="vacation_leave">🟣 ลาพักร้อน (หักสิทธิ์)</option>
+                            <option value="personal_leave_unpaid">🟠 ลากิจ (ไม่รับค่าจ้าง)</option>
+                            <option value="sick_leave_unpaid">🔷 ลาป่วย (ไม่รับค่าจ้าง)</option>
+                            <option value="absent">⛔️ ขาดงาน</option>
                           </select>
 
                           <div className="flex items-center gap-1.5 flex-wrap">
@@ -3528,13 +4372,22 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
 
                       {/* Check-in / Check-out Time column */}
                       <td className="py-2 px-3 align-top">
-                        <div className="flex flex-col gap-1.5 min-w-[165px]">
+                        <div className="flex flex-col gap-1.5 min-w-[205px]">
                           <div className="flex items-center gap-1">
-                            <span className="text-[10px] font-bold text-emerald-300 w-7">เข้า:</span>
+                            <span className="text-[10px] font-bold text-emerald-300 w-7 shrink-0 whitespace-nowrap">เข้า:</span>
                             <input
                               type="time"
                               value={log.checkInTime || ""}
-                              onChange={(e) => updateDailyLogRow(idx, { checkInTime: e.target.value || undefined })}
+                              onChange={(e) => {
+                                const val = e.target.value || undefined;
+                                const res = applyClockTimeChange(idx, "in", val);
+                                if (res.autoStatusNote) {
+                                  setAttendanceFeedback({
+                                    type: "success",
+                                    text: `วันที่ ${log.day}: ${res.autoStatusNote}${res.otSummary ? ` • ${res.otSummary}` : ""}`,
+                                  });
+                                }
+                              }}
                               aria-label={`เวลาเข้างานวันที่ ${log.day}`}
                               className="px-1.5 py-1 bg-[#1e293b] border border-emerald-500/25 rounded-lg text-white font-semibold text-[11px] focus:outline-hidden focus:border-emerald-400 cursor-pointer"
                             />
@@ -3542,17 +4395,26 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                               type="button"
                               onClick={() => handleQuickClock("in", log.dateStr)}
                               title="ลงเวลาเข้างานเป็นเวลาปัจจุบัน"
-                              className="px-1.5 py-1 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 rounded-lg text-[10px] font-bold cursor-pointer"
+                              className="px-2 py-1 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 rounded-lg text-[10px] font-bold cursor-pointer whitespace-nowrap shrink-0"
                             >
                               ตอนนี้
                             </button>
                           </div>
                           <div className="flex items-center gap-1">
-                            <span className="text-[10px] font-bold text-amber-300 w-7">ออก:</span>
+                            <span className="text-[10px] font-bold text-amber-300 w-7 shrink-0 whitespace-nowrap">ออก:</span>
                             <input
                               type="time"
                               value={log.checkOutTime || ""}
-                              onChange={(e) => updateDailyLogRow(idx, { checkOutTime: e.target.value || undefined })}
+                              onChange={(e) => {
+                                const val = e.target.value || undefined;
+                                const res = applyClockTimeChange(idx, "out", val);
+                                if (res.autoStatusNote) {
+                                  setAttendanceFeedback({
+                                    type: "success",
+                                    text: `วันที่ ${log.day}: ${res.autoStatusNote}${res.otSummary ? ` • ${res.otSummary}` : ""}`,
+                                  });
+                                }
+                              }}
                               aria-label={`เวลาเลิกงานวันที่ ${log.day}`}
                               className="px-1.5 py-1 bg-[#1e293b] border border-amber-500/25 rounded-lg text-white font-semibold text-[11px] focus:outline-hidden focus:border-amber-400 cursor-pointer"
                             />
@@ -3560,49 +4422,127 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                               type="button"
                               onClick={() => handleQuickClock("out", log.dateStr)}
                               title="ลงเวลาเลิกงานเป็นเวลาปัจจุบัน"
-                              className="px-1.5 py-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 rounded-lg text-[10px] font-bold cursor-pointer"
+                              className="px-2 py-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 rounded-lg text-[10px] font-bold cursor-pointer whitespace-nowrap shrink-0"
                             >
                               ตอนนี้
                             </button>
                           </div>
                           {(shiftDuration || log.checkInTime || log.checkOutTime) && (
-                            <div className="flex items-center justify-between gap-1 text-[10px]">
+                            <div className="flex items-center justify-between gap-2 text-[10px]">
                               {shiftDuration ? (
-                                <span className="text-emerald-300 font-semibold">
+                                <span className="text-emerald-300 font-semibold whitespace-nowrap">
                                   รวม {shiftDuration.label}
                                 </span>
                               ) : (
-                                <span className="text-slate-500">รอลงเวลาให้ครบ</span>
+                                <span className="text-slate-500 whitespace-nowrap">รอลงเวลาให้ครบ</span>
                               )}
                               <button
                                 type="button"
                                 onClick={() =>
-                                  updateDailyLogRow(idx, { checkInTime: undefined, checkOutTime: undefined })
+                                  updateDailyLogRow(idx, {
+                                    checkInTime: undefined,
+                                    checkOutTime: undefined,
+                                    ot10Hours: 0,
+                                    ot15Hours: 0,
+                                    ot30Hours: 0,
+                                  })
                                 }
-                                className="text-slate-500 hover:text-rose-400 cursor-pointer"
+                                className="text-slate-500 hover:text-rose-400 cursor-pointer whitespace-nowrap shrink-0"
                                 title="ล้างเวลาเข้า-ออก"
                               >
                                 ล้าง
                               </button>
                             </div>
                           )}
+                          {otSuggestion && hasOtDiff && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                updateDailyLogRow(idx, {
+                                  ot10Hours: otSuggestion.ot10Hours,
+                                  ot15Hours: otSuggestion.ot15Hours,
+                                  ot30Hours: otSuggestion.ot30Hours,
+                                  shiftCode: activeShift?.code,
+                                });
+                                setAttendanceFeedback({
+                                  type: "success",
+                                  text: `คำนวณ OT วันที่ ${log.day} ตามกะ ${activeShift?.code || "-"} แล้ว: ${otSuggestion.summary}`,
+                                });
+                              }}
+                              className="text-[10px] px-2 py-1 bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-500/30 rounded-lg font-semibold cursor-pointer text-left whitespace-nowrap"
+                              title="คำนวณและใส่ค่า OT ตามกะและเวลาเบรค (ปัดลงทีละ 0.5 ชม.)"
+                            >
+                              ใช้ {otSuggestion.summary}
+                            </button>
+                          )}
                         </div>
                       </td>
 
                       <td className="py-2 px-3 align-top">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            updateDailyLogRow(idx, { isNightShift: !log.isNightShift });
-                          }}
-                          className={`px-2.5 py-1 rounded-xl text-xs font-bold cursor-pointer transition-all ${
-                            log.isNightShift
-                              ? "bg-purple-500/20 text-purple-300 border border-purple-500/30"
-                              : "text-slate-500 border border-transparent hover:border-white/10"
-                          }`}
-                        >
-                          {log.isNightShift ? "🌙 กะดึก (80฿)" : "☀️ กะปกติ"}
-                        </button>
+                        <div className="flex flex-col gap-1 min-w-[126px]">
+                          <select
+                            value={isImplicitOff ? "OFF" : activeShift?.code || "OFF"}
+                            onChange={(e) => {
+                              const code = e.target.value;
+                              if (code === "OFF") {
+                                const patch: Partial<DailyAttendance> = {
+                                  shiftCode: "OFF",
+                                  isNightShift: false,
+                                };
+                                if (log.status === "work" || log.status === "compensatory_work") {
+                                  patch.status = "off";
+                                }
+                                updateDailyLogRow(idx, patch);
+                                return;
+                              }
+                              const picked = configuredShifts.find((s) => s.code === code);
+                              if (!picked) return;
+                              const patch: Partial<DailyAttendance> = {
+                                shiftCode: picked.code,
+                                isNightShift: picked.isNightShift,
+                              };
+                              if (log.checkInTime && log.checkOutTime) {
+                                const calc = calculateOtFromShift(
+                                  log.checkInTime,
+                                  log.checkOutTime,
+                                  picked,
+                                  log.status
+                                );
+                                if (calc) {
+                                  patch.ot10Hours = calc.ot10Hours;
+                                  patch.ot15Hours = calc.ot15Hours;
+                                  patch.ot30Hours = calc.ot30Hours;
+                                }
+                              }
+                              updateDailyLogRow(idx, patch);
+                            }}
+                            aria-label={`กะการทำงานวันที่ ${log.day}`}
+                            className={`px-2 py-1.5 rounded-xl text-xs font-bold cursor-pointer border focus:outline-hidden ${
+                              isImplicitOff
+                                ? "bg-slate-800/70 text-slate-300 border-white/10"
+                                : activeShift?.isNightShift
+                                  ? "bg-purple-500/15 text-purple-200 border-purple-500/35"
+                                  : "bg-[#1e293b] text-slate-200 border-white/15"
+                            }`}
+                          >
+                            <option value="OFF">⚪️ วันหยุด (OFF)</option>
+                            {configuredShifts.map((s) => (
+                              <option key={s.id} value={s.code}>
+                                {s.isNightShift ? "🌙" : "☀️"} {s.code} ({s.startTime}-{s.endTime})
+                              </option>
+                            ))}
+                          </select>
+                          {isImplicitOff ? (
+                            <span className="text-[10px] text-slate-500 whitespace-nowrap">
+                              วันหยุด / ไม่ได้เข้ากะ
+                            </span>
+                          ) : activeShift ? (
+                            <span className="text-[10px] text-slate-400 whitespace-nowrap">
+                              OT หลัง {activeShift.otStartTime}
+                              {activeShift.isNightShift ? ` • +${config.nightShiftAllowanceDaily}฿` : ""}
+                            </span>
+                          ) : null}
+                        </div>
                       </td>
 
                       <td className="py-2 px-3 align-top">
@@ -3653,29 +4593,45 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                       </td>
 
                       <td className="py-2 px-3 align-top">
-                        <div className="flex flex-wrap items-center gap-1">
+                        <div className="flex flex-wrap items-center gap-1 min-w-[165px]">
                           {isNormalWork && (
-                            <span className="px-2 py-0.5 bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 rounded-md text-[10px] font-bold">
-                              🚗 +50฿ 🍚 +47฿
+                            <span className="px-2 py-0.5 bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 rounded-md text-[10px] font-bold whitespace-nowrap">
+                              🚗 +{config.travelAllowanceDaily}฿ 🍚 +{config.mealAllowanceDaily}฿
+                              {isCompensatoryWork ? " (ทดแทนวันหยุด)" : ""}
+                            </span>
+                          )}
+                          {isCompensatoryWork && (
+                            <span className="text-[10px] text-teal-300 whitespace-nowrap">
+                              ค่าแรงปกติ • ไม่ได้ OT 1.0
                             </span>
                           )}
                           {workedOnHoliday && (
-                            <span className="px-2 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-md text-[10px] font-bold">
-                              🚗 +50฿ 🍚 +47฿ (ทำงานวันหยุด)
+                            <span className="px-2 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-md text-[10px] font-bold whitespace-nowrap">
+                              🚗 +{config.travelAllowanceDaily}฿ 🍚 +{config.mealAllowanceDaily}฿ (ทำงานวันหยุด)
                             </span>
                           )}
                           {isOtMealQualify && (
-                            <span className="px-2 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-md text-[10px] font-bold flex items-center gap-0.5">
-                              <Coffee className="w-3 h-3" /> ☕️ ข้าว OT +35฿
+                            <span className="px-2 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-md text-[10px] font-bold flex items-center gap-0.5 whitespace-nowrap">
+                              <Coffee className="w-3 h-3 shrink-0" /> ข้าว OT +{config.otMealAllowanceDaily}฿
                             </span>
                           )}
-                          {isLeaveDay && (
-                            <span className="text-slate-500 text-[10px]">
+                          {isPaidLeaveDay && (
+                            <span className="text-slate-500 text-[10px] whitespace-nowrap">
                               ❌ วันลา (ไม่ได้ค่าเดินทาง/อาหาร)
                             </span>
                           )}
+                          {isUnpaidLeaveDay && (
+                            <span className="text-orange-300 text-[10px] whitespace-nowrap">
+                              🟠 ไม่รับค่าจ้าง • ไม่หักสิทธิ์วันลา
+                            </span>
+                          )}
+                          {isAbsentDay && (
+                            <span className="text-red-400/90 text-[10px] whitespace-nowrap">
+                              ⛔️ ขาดงาน (ไม่ได้ค่าเดินทาง/อาหาร)
+                            </span>
+                          )}
                           {isHolidayOrOff && !workedOnHoliday && (
-                            <span className="text-slate-500 text-[10px]">
+                            <span className="text-slate-500 text-[10px] whitespace-nowrap">
                               ⚪️ วันหยุด (ไม่ได้มาทำงาน)
                             </span>
                           )}
@@ -3809,6 +4765,181 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
               </form>
             </div>
           )}
+        </div>
+      )}
+
+      {/* TAB: SHIFTS, LEAVE QUOTAS & PERMANENT RULES */}
+      {activeTab === "rules" && (
+        <SalaryRulesSection
+          workShifts={config.workShifts && config.workShifts.length > 0 ? config.workShifts : DEFAULT_WORK_SHIFTS}
+          leaveQuotas={Array.isArray(config.leaveQuotas) ? config.leaveQuotas : DEFAULT_LEAVE_QUOTAS}
+          leaveRequests={Array.isArray(config.leaveRequests) ? config.leaveRequests : []}
+          permanentRules={Array.isArray(config.permanentRules) ? config.permanentRules : DEFAULT_PERMANENT_RULES}
+          mealAllowanceDaily={config.mealAllowanceDaily}
+          travelAllowanceDaily={config.travelAllowanceDaily}
+          otMealAllowanceDaily={config.otMealAllowanceDaily}
+          monthLeaveDaysByStatus={{
+            shifted_holiday: shiftedHolidayCount,
+            vacation_leave: vacationLeaveDays,
+            personal_leave: personalLeaveDays,
+            sick_leave: sickLeaveDays,
+          }}
+          onSaveShifts={(next) => void handleSavePartialConfig({ workShifts: next })}
+          onSaveLeaveQuotas={(next) => void handleSavePartialConfig({ leaveQuotas: next })}
+          onSavePermanentRules={(next) => void handleSavePartialConfig({ permanentRules: next })}
+          onApplyStandardAllowances={() =>
+            void handleSavePartialConfig({
+              mealAllowanceDaily: 50,
+              travelAllowanceDaily: 50,
+              otMealAllowanceDaily: 35,
+            })
+          }
+          onOpenLeaveRequest={() => openLeaveRequestModal(quickClockDate)}
+          onCancelLeaveRequest={handleCancelLeaveRequest}
+        />
+      )}
+
+      {/* GLOBAL LEAVE REQUEST MODAL (accessible from both Daily Table and Rules Tab) */}
+      {isLeaveReqModalOpen && (
+        <div
+          className="fixed inset-0 z-[115] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setIsLeaveReqModalOpen(false)}
+        >
+          <form
+            onSubmit={handleSubmitLeaveRequest}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-[#162032] border border-white/15 rounded-3xl p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-purple-400" />
+                ขอใช้ลา
+              </h4>
+              <button
+                type="button"
+                onClick={() => setIsLeaveReqModalOpen(false)}
+                className="p-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {leaveReqError && (
+              <div className="p-2.5 bg-rose-500/15 border border-rose-500/30 rounded-xl text-rose-200 text-xs flex items-center gap-1.5">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                {leaveReqError}
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-bold text-slate-300">ประเภทการลา</label>
+              <select
+                value={leaveReqOptionKey}
+                onChange={(e) => {
+                  setLeaveReqOptionKey(e.target.value);
+                  setLeaveReqError(null);
+                }}
+                className="w-full px-3 py-2 bg-[#1e293b] border border-white/15 rounded-xl text-white text-xs font-semibold cursor-pointer"
+              >
+                <optgroup label="สิทธิ์วันลา (หักจากสิทธิ์วันลาคงเหลือ)">
+                  {(Array.isArray(config.leaveQuotas) ? config.leaveQuotas : DEFAULT_LEAVE_QUOTAS).map((q) => {
+                    const rem = Math.max(0, Number(q.initialHours || 0) - Number(q.usedHours || 0));
+                    return (
+                      <option key={q.id} value={`quota:${q.id}`}>
+                        {q.name} (เหลือ {rem} ชม.)
+                      </option>
+                    );
+                  })}
+                </optgroup>
+                <optgroup label="ไม่รับค่าจ้าง (ไม่หักสิทธิ์วันลาคงเหลือ)">
+                  {UNPAID_LEAVE_OPTIONS.map((opt) => (
+                    <option key={opt.key} value={`unpaid:${opt.key}`}>
+                      {opt.name} — ไม่หักสิทธิ์
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
+            </div>
+
+            <div className="text-[11px]">
+              {leaveReqOptionKey.startsWith("unpaid:") ? (
+                <div className="p-2.5 bg-orange-500/10 border border-orange-500/30 rounded-xl text-orange-200 font-semibold">
+                  ลาประเภทนี้ไม่รับค่าจ้าง และจะไม่หักจากสิทธิ์วันลาคงเหลือ
+                </div>
+              ) : (
+                <div className="p-2.5 bg-purple-500/10 border border-purple-500/30 rounded-xl text-purple-200 font-semibold">
+                  เมื่อบันทึก ระบบจะหักชั่วโมงออกจากสิทธิ์วันลาคงเหลือทันที (ยกเลิกคืนสิทธิ์ได้)
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-300">วันที่ลา</label>
+                <input
+                  type="date"
+                  value={leaveReqDate}
+                  onChange={(e) => setLeaveReqDate(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#1e293b] border border-white/15 rounded-xl text-white text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-300">จำนวนชั่วโมง</label>
+                <input
+                  type="number"
+                  min="0.5"
+                  step="0.5"
+                  value={leaveReqHours}
+                  onChange={(e) => setLeaveReqHours(Number(e.target.value))}
+                  className="w-full px-3 py-2 bg-[#1e293b] border border-white/15 rounded-xl text-white text-xs font-bold"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {[2, 4, 8].map((h) => (
+                <button
+                  key={h}
+                  type="button"
+                  onClick={() => setLeaveReqHours(h)}
+                  className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                    leaveReqHours === h
+                      ? "bg-purple-500/25 border-purple-400 text-purple-100"
+                      : "bg-white/5 border-white/10 text-slate-300 hover:bg-white/10"
+                  }`}
+                >
+                  {h} ชม.{h === 8 ? " (1 วัน)" : h === 4 ? " (ครึ่งวัน)" : ""}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-bold text-slate-300">เหตุผล (ไม่บังคับ)</label>
+              <input
+                type="text"
+                value={leaveReqReason}
+                onChange={(e) => setLeaveReqReason(e.target.value)}
+                placeholder="เช่น ติดธุระส่วนตัว / หาหมอ"
+                className="w-full px-3 py-2 bg-[#1e293b] border border-white/15 rounded-xl text-white text-xs"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => setIsLeaveReqModalOpen(false)}
+                className="px-4 py-2 bg-white/5 hover:bg-white/10 text-slate-300 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-bold cursor-pointer"
+              >
+                ยืนยันขอใช้ลา
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -4497,7 +5628,7 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
 
                   {/* Meal Allowance Daily */}
                   <div className="space-y-1">
-                    <label className="block text-xs font-semibold text-slate-300">ค่าข้าว (บาท/วัน - เริ่มต้น 47)</label>
+                    <label className="block text-xs font-semibold text-slate-300">ค่าข้าว (บาท/วัน - ตามกฎถาวร 50)</label>
                     <input
                       type="number"
                       value={config.mealAllowanceDaily}
@@ -5013,7 +6144,7 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                     />
                     <label htmlFor="separateMealPayToggle" className="text-xs cursor-pointer space-y-0.5">
                       <span className="font-bold text-amber-300 block">
-                        💳 แยกค่าข้าว (47 บาท/วัน) เข้ากระเป๋าบัตรพนักงาน (ไม่รวมกับเงินเดือนสุทธิ)
+                        💳 แยกค่าข้าว ({config.mealAllowanceDaily} บาท/วัน) เข้ากระเป๋าบัตรพนักงาน (ไม่รวมกับเงินเดือนสุทธิ)
                       </span>
                       <span className="text-[11px] text-slate-300 block">
                         เมื่อเปิดใช้งาน เงินค่าข้าวจะถูกแยกเข้าบัตรพนักงานเป็นสิทธิ/หนี้สินค่ารับ และไม่นำไปรวมคำนวณเข้ายอดเงินเดือนสุทธิที่โอนเข้าบัญชีหลัก
