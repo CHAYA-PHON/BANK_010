@@ -7,7 +7,7 @@ import {
   ChevronDown, ChevronUp, RefreshCw, Sliders, Landmark, Wallet as WalletIcon,
   Printer, ArrowUpRight, Flag, CalendarCheck, UserCheck, Star, ShieldCheck,
   FileCheck, Repeat, Loader2, CreditCard, Coins, TrendingUp, TrendingDown,
-  BarChart3, Search, ArrowUp, ArrowDown, Utensils, Info, LogIn, LogOut, X, Send
+  BarChart3, Search, ArrowUp, ArrowDown, Utensils, Info, LogIn, LogOut, X, Send, Copy
 } from "lucide-react";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { db } from "../firebase";
@@ -159,6 +159,17 @@ const formatMoney2 = (val: number) =>
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
+
+const formatMoneyAuto = (val: number) => {
+  const n = Number.isFinite(val) ? val : 0;
+  const rounded = Math.round(n * 100) / 100;
+  return Number.isInteger(rounded)
+    ? rounded.toLocaleString()
+    : rounded.toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+};
 
 const getTodayDateStr = () => {
   const now = new Date();
@@ -543,6 +554,7 @@ export default function SalaryCalculatorManager({
 
   const [studentLoanInput, setStudentLoanInput] = useState<number>(config.studentLoanDeduction);
   const [socialSecurityInput, setSocialSecurityInput] = useState<number>(750);
+  const [payslipCopied, setPayslipCopied] = useState<boolean>(false);
 
   // Search History for Custom Earnings Autocomplete
   const DEFAULT_EARNING_HISTORY = [
@@ -2462,13 +2474,14 @@ export default function SalaryCalculatorManager({
     if (isQuickInputsDirtyRef.current || hasSavedQuickForPeriodRef.current === periodKey) {
       return;
     }
-    setKpiAllowanceInput(config.kpiAllowanceMonthly);
-    setHousingAllowanceInput(config.housingAllowanceMonthly);
-    setPositionAllowanceInput(config.positionAllowanceMonthly);
-    setOtherIncomeInput(config.otherIncomeMonthly);
+    const isDecP2 = isDecember && decemberPeriod === "p2";
+    setKpiAllowanceInput(isDecP2 ? 0 : config.kpiAllowanceMonthly);
+    setHousingAllowanceInput(isDecP2 ? 0 : config.housingAllowanceMonthly);
+    setPositionAllowanceInput(isDecP2 ? 0 : config.positionAllowanceMonthly);
+    setOtherIncomeInput(isDecP2 ? 0 : config.otherIncomeMonthly);
     setAnnualBonusInput(config.annualBonus);
-    setStudentLoanInput(config.studentLoanDeduction);
-    setSocialSecurityInput(defaultSocialSecurity);
+    setStudentLoanInput(isDecP2 ? 0 : config.studentLoanDeduction);
+    setSocialSecurityInput(isDecP2 ? 0 : defaultSocialSecurity);
   }, [
     config.kpiAllowanceMonthly,
     config.housingAllowanceMonthly,
@@ -2477,6 +2490,8 @@ export default function SalaryCalculatorManager({
     config.annualBonus,
     config.studentLoanDeduction,
     defaultSocialSecurity,
+    isDecember,
+    decemberPeriod,
     periodKey,
   ]);
 
@@ -2579,11 +2594,11 @@ export default function SalaryCalculatorManager({
 
     const separateMealPay = config.separateMealPay !== false;
 
-    // Monthly fixed allowances (หรือให้กรอกเพิ่มเองสำหรับ KPI, ค่าที่พัก, ค่าตำแหน่ง และ รายได้เพิ่มเติมอื่นๆ)
-    const kpiPay = (isDecember && decemberPeriod === "p2") ? 0 : kpiAllowanceInput;
-    const housingPay = (isDecember && decemberPeriod === "p2") ? 0 : housingAllowanceInput;
-    const positionPay = (isDecember && decemberPeriod === "p2") ? 0 : positionAllowanceInput;
-    const otherIncomePay = (isDecember && decemberPeriod === "p2") ? 0 : otherIncomeInput;
+    // Monthly fixed allowances (ใช้ค่าจากช่องกรอกของงวดนั้นๆ โดยตรง รวมทั้งงวด 2 ธ.ค. เมื่อผู้ใช้กรอกเอง)
+    const kpiPay = kpiAllowanceInput;
+    const housingPay = housingAllowanceInput;
+    const positionPay = positionAllowanceInput;
+    const otherIncomePay = otherIncomeInput;
 
     // New Additional Earnings
     const diligentPay = (isDecember && decemberPeriod === "p2") ? 0 : config.diligentAllowance;
@@ -2625,9 +2640,9 @@ export default function SalaryCalculatorManager({
     // Total Gross Earnings (all allowances combined)
     const grossEarnings = grossSalaryCash + (separateMealPay ? mealPay : 0);
 
-    // Deductions ( editable )
-    const studentLoan = (isDecember && decemberPeriod === "p2") ? 0 : studentLoanInput;
-    const socialSecurity = (isDecember && decemberPeriod === "p2") ? 0 : socialSecurityInput;
+    // Deductions ( editable per period, including December period 2 )
+    const studentLoan = studentLoanInput;
+    const socialSecurity = socialSecurityInput;
 
     const kpiDeductionVal = config.kpiDeduction;
     const otherDeductionVal = config.otherDeduction;
@@ -3117,7 +3132,7 @@ export default function SalaryCalculatorManager({
       noteLines.push(`• โบนัสประจำปี (ธ.ค.): ฿${calcResults.bonusPay.toLocaleString()}`);
     }
     noteLines.push(
-      `• รายการหัก: -฿${calcResults.totalDeductions.toLocaleString()} (กยศ ฿${calcResults.studentLoan}, ประกันสังคม ฿${calcResults.socialSecurity}${customDeductions.length > 0 ? `, หักเพิ่มเติม: ${customDeductions.map((d) => `${d.name} -฿${d.amount}`).join(", ")}` : ""})`
+      `• รายการหัก: -฿${formatMoneyAuto(calcResults.totalDeductions)} (กยศ ฿${formatMoneyAuto(calcResults.studentLoan)}, ประกันสังคม ฿${formatMoneyAuto(calcResults.socialSecurity)}${calcResults.kpiDeductionVal > 0 ? `, หัก KPI ฿${formatMoneyAuto(calcResults.kpiDeductionVal)}` : ""}${calcResults.otherDeductionVal > 0 ? `, หักอื่นๆ ฿${formatMoneyAuto(calcResults.otherDeductionVal)}` : ""}${customDeductions.length > 0 ? `, หักเพิ่มเติม: ${customDeductions.map((d) => `${d.name} -฿${formatMoneyAuto(d.amount)}`).join(", ")}` : ""})`
     );
     const noteText = noteLines.join("\n");
 
@@ -3285,7 +3300,7 @@ export default function SalaryCalculatorManager({
   return (
     <div className="max-w-6xl mx-auto space-y-6 animate-fade-in pb-12">
       {/* Top Banner & Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-white/10">
+      <div className="no-print flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-white/10">
         <div>
           <h2 className="text-xl md:text-2xl font-bold text-white flex items-center gap-2">
             <span className="p-2 rounded-2xl bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">
@@ -3330,7 +3345,7 @@ export default function SalaryCalculatorManager({
       </div>
 
       {/* Month Picker & December Split Mode Selector */}
-      <div className="bg-[#111827] border border-white/10 rounded-3xl p-4 md:p-6 shadow-xl space-y-4">
+      <div className="no-print bg-[#111827] border border-white/10 rounded-3xl p-4 md:p-6 shadow-xl space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <Calendar className="w-5 h-5 text-indigo-400" />
@@ -4079,7 +4094,7 @@ export default function SalaryCalculatorManager({
 
                 <div className="flex justify-between text-rose-400 font-bold pt-2 border-t border-white/10 text-xs">
                   <span>รวมรายการหักทั้งหมด:</span>
-                  <span>-฿{calcResults.totalDeductions.toLocaleString()}</span>
+                  <span>-฿{formatMoneyAuto(calcResults.totalDeductions)}</span>
                 </div>
               </div>
             </div>
@@ -4148,7 +4163,7 @@ export default function SalaryCalculatorManager({
                 )}
                 <div className="flex justify-between items-center text-rose-300 border-t border-white/10 pt-2">
                   <span>หัก กยศ. / ประกันสังคม / อื่นๆ:</span>
-                  <span className="font-bold">-฿{calcResults.totalDeductions.toLocaleString()}</span>
+                  <span className="font-bold">-฿{formatMoneyAuto(calcResults.totalDeductions)}</span>
                 </div>
               </div>
 
@@ -5456,7 +5471,171 @@ export default function SalaryCalculatorManager({
       {/* TAB 3: OFFICIAL PAY SLIP VIEW */}
       {activeTab === "payslip" && (
         <div className="space-y-4">
-          <div className="bg-white text-slate-900 rounded-3xl p-6 md:p-8 shadow-2xl space-y-6 max-w-3xl mx-auto border border-slate-200">
+          <style dangerouslySetInnerHTML={{ __html: `
+            @media print {
+              @page {
+                size: A4 portrait;
+                margin: 12mm;
+              }
+              body.printing-payslip,
+              body.printing-payslip #root,
+              body.printing-payslip [class*="min-h-screen"],
+              body.printing-payslip main {
+                display: block !important;
+                background: #ffffff !important;
+                color: #0f172a !important;
+                overflow: visible !important;
+                height: auto !important;
+                min-height: 0 !important;
+                max-height: none !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                border: none !important;
+                box-shadow: none !important;
+              }
+              body.printing-payslip header,
+              body.printing-payslip nav,
+              body.printing-payslip footer,
+              body.printing-payslip .no-print {
+                display: none !important;
+              }
+              body.printing-payslip .payslip-print-area {
+                display: block !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                margin: 0 !important;
+                padding: 20px !important;
+                border: 1px solid #cbd5e1 !important;
+                border-radius: 16px !important;
+                box-shadow: none !important;
+                background: #ffffff !important;
+                color: #0f172a !important;
+                page-break-inside: avoid !important;
+                break-inside: avoid !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+              }
+              body.printing-payslip .payslip-print-area * {
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+              }
+              body.printing-payslip .payslip-net-strip {
+                background: #1e1b4b !important;
+                color: #ffffff !important;
+                border: 1px solid #312e81 !important;
+                box-shadow: none !important;
+              }
+              body.printing-payslip .payslip-print-columns {
+                display: grid !important;
+                grid-template-columns: 1fr 1fr !important;
+                gap: 24px !important;
+              }
+            }
+          ` }} />
+
+          {/* Pay Slip Action Toolbar */}
+          <div className="no-print max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-3 bg-[#111827] border border-white/10 rounded-2xl p-3.5 shadow-lg">
+            <div className="text-xs text-slate-300">
+              <span className="font-bold text-white block">ใบแจ้งเงินเดือนพร้อมพิมพ์ / ส่งออก PDF</span>
+              <span className="text-[11px] text-slate-400">
+                กดปุ่มพิมพ์แล้วเลือกปลายทางเป็นเครื่องพิมพ์ หรือ &ldquo;Save as PDF&rdquo; ได้เลย
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={async () => {
+                  const periodLabel = isDecember
+                    ? decemberPeriod === "p1"
+                      ? "งวดที่ 1: 1-20 ธันวาคม"
+                      : decemberPeriod === "p2"
+                        ? "งวดที่ 2: 21-31 ธันวาคม"
+                        : "งวดเต็มเดือน ธ.ค."
+                    : "เต็มเดือน";
+                  const lines = [
+                    `ใบแจ้งเงินเดือน / PAY SLIP`,
+                    `ประจำเดือน: ${selectedMonth} (${periodLabel})`,
+                    `มาทำงาน ${workDaysInput} วัน | ลากิจ ${personalLeaveDays} | ลาป่วย ${sickLeaveDays} | พักร้อน ${vacationLeaveDays} | นักขัตฤกษ์ ${publicHolidayCount}`,
+                    `--- รายการรายได้ ---`,
+                    `• ฐานเงินเดือน/ค่าแรงงวดนี้: ฿${formatMoney2(calcResults.periodBaseSalary)}`,
+                  ];
+                  if (calcResults.ot15Pay > 0) lines.push(`• ค่า OT 1.5 (${ot15HoursInput} ชม.): ฿${formatMoney2(calcResults.ot15Pay)}`);
+                  if (calcResults.ot10Pay > 0) lines.push(`• ค่า OT 1.0 (${ot10HoursInput} ชม.): ฿${formatMoney2(calcResults.ot10Pay)}`);
+                  if (calcResults.ot30Pay > 0) lines.push(`• ค่า OT 3.0 (${ot30HoursInput} ชม.): ฿${formatMoney2(calcResults.ot30Pay)}`);
+                  if (calcResults.mealPay > 0) lines.push(`• ค่าอาหาร (${workDaysInput} วัน)${calcResults.separateMealPay ? " [แยกเข้าบัตร]" : ""}: ฿${formatMoneyAuto(calcResults.mealPay)}`);
+                  if (calcResults.travelPay > 0) lines.push(`• ค่าเดินทาง (${workDaysInput} วัน): ฿${formatMoneyAuto(calcResults.travelPay)}`);
+                  if (calcResults.otMealPay > 0) lines.push(`• ค่าข้าว OT (${otMealDaysInput} วัน): ฿${formatMoneyAuto(calcResults.otMealPay)}`);
+                  if (calcResults.nightShiftPay > 0) lines.push(`• ค่ากะดึก (${nightShiftDaysInput} วัน): ฿${formatMoneyAuto(calcResults.nightShiftPay)}`);
+                  if (calcResults.diligentPay > 0) lines.push(`• เบี้ยขยัน: ฿${formatMoneyAuto(calcResults.diligentPay)}`);
+                  if (calcResults.vacationRefundPay > 0) lines.push(`• พักร้อนคืนเงิน: ฿${formatMoneyAuto(calcResults.vacationRefundPay)}`);
+                  if (calcResults.seniorityPay > 0) lines.push(`• ค่าอายุงานประจำปี: ฿${formatMoneyAuto(calcResults.seniorityPay)}`);
+                  if (calcResults.specialDutyPay > 0) lines.push(`• ค่าจุดพิเศษ: ฿${formatMoneyAuto(calcResults.specialDutyPay)}`);
+                  if (calcResults.certificatePay > 0) lines.push(`• ค่าวุฒิบัตร: ฿${formatMoneyAuto(calcResults.certificatePay)}`);
+                  if (calcResults.kpiPay > 0) lines.push(`• ค่า KPI: ฿${formatMoneyAuto(calcResults.kpiPay)}`);
+                  if (calcResults.housingPay > 0) lines.push(`• ค่าที่พัก: ฿${formatMoneyAuto(calcResults.housingPay)}`);
+                  if (calcResults.positionPay > 0) lines.push(`• ค่าตำแหน่ง: ฿${formatMoneyAuto(calcResults.positionPay)}`);
+                  if (calcResults.otherIncomePay > 0) lines.push(`• รายได้เพิ่มเติม: ฿${formatMoneyAuto(calcResults.otherIncomePay)}`);
+                  customEarnings.forEach((item) => lines.push(`• ${item.name}: +฿${formatMoneyAuto(item.amount)}`));
+                  if (calcResults.bonusPay > 0) lines.push(`• โบนัสประจำปี (ธ.ค.): ฿${formatMoneyAuto(calcResults.bonusPay)}`);
+                  lines.push(`รวมรายได้ทั้งหมด: ฿${formatMoney2(calcResults.grossEarnings)}`);
+                  lines.push(`--- รายการหัก ---`);
+                  lines.push(`• หัก ชำระหนี้ กยศ.: ฿${formatMoneyAuto(calcResults.studentLoan)}`);
+                  lines.push(`• เงินสะสม ประกันสังคม: ฿${formatMoneyAuto(calcResults.socialSecurity)}`);
+                  if (calcResults.kpiDeductionVal > 0) lines.push(`• หัก KPI: ฿${formatMoneyAuto(calcResults.kpiDeductionVal)}`);
+                  if (calcResults.otherDeductionVal > 0) lines.push(`• รายการหักอื่นๆ: ฿${formatMoneyAuto(calcResults.otherDeductionVal)}`);
+                  customDeductions.forEach((item) => lines.push(`• ${item.name}: -฿${formatMoneyAuto(item.amount)}`));
+                  lines.push(`รวมรายการหัก: ฿${formatMoneyAuto(calcResults.totalDeductions)}`);
+                  lines.push(`เงินเดือนสุทธิ (โอนเข้าบัญชี): ฿${formatMoney2(actualSalaryReceived)}`);
+                  if (calcResults.separateMealPay && calcResults.mealPay > 0) {
+                    lines.push(`ค่าข้าวเข้าบัตรพนักงาน: ฿${formatMoneyAuto(calcResults.mealPay)}`);
+                  }
+                  try {
+                    await navigator.clipboard.writeText(lines.join("\n"));
+                    setPayslipCopied(true);
+                    setTimeout(() => setPayslipCopied(false), 2000);
+                  } catch (e) {
+                    console.error("Failed to copy payslip summary:", e);
+                  }
+                }}
+                className="px-3.5 py-2 bg-white/5 hover:bg-white/10 text-slate-200 border border-white/15 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                {payslipCopied ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-400" />
+                    <span className="text-emerald-300">คัดลอกแล้ว</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4" />
+                    <span>คัดลอกสรุป</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const cleanup = () => {
+                    document.body.classList.remove("printing-payslip");
+                    window.removeEventListener("afterprint", cleanup);
+                  };
+                  document.body.classList.add("printing-payslip");
+                  window.addEventListener("afterprint", cleanup);
+                  setTimeout(() => {
+                    window.print();
+                    setTimeout(cleanup, 1500);
+                  }, 50);
+                }}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shadow-md shadow-emerald-900/30"
+              >
+                <Printer className="w-4 h-4" />
+                <span>พิมพ์ / บันทึก PDF</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="payslip-print-area bg-white text-slate-900 rounded-3xl p-6 md:p-8 shadow-2xl space-y-6 max-w-3xl mx-auto border border-slate-200">
             {/* Header Slip */}
             <div className="flex justify-between items-start border-b border-slate-200 pb-4">
               <div>
@@ -5499,7 +5678,7 @@ export default function SalaryCalculatorManager({
             </div>
 
             {/* Income vs Deductions Table */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="payslip-print-columns grid grid-cols-1 md:grid-cols-2 gap-6">
               {/* Earnings Column */}
               <div className="space-y-3">
                 <h4 className="text-xs font-bold text-emerald-800 uppercase tracking-wider bg-emerald-50 p-2 rounded-lg border border-emerald-200">
@@ -5538,91 +5717,91 @@ export default function SalaryCalculatorManager({
                           </span>
                         )}
                       </span>
-                      <span className="font-bold">฿{calcResults.mealPay.toLocaleString()}</span>
+                      <span className="font-bold">฿{formatMoneyAuto(calcResults.mealPay)}</span>
                     </div>
                   )}
                   {calcResults.travelPay > 0 && (
                     <div className="flex justify-between py-1 border-b border-slate-100">
                       <span>ค่าเดินทาง ({workDaysInput} วัน)</span>
-                      <span className="font-bold">฿{calcResults.travelPay.toLocaleString()}</span>
+                      <span className="font-bold">฿{formatMoneyAuto(calcResults.travelPay)}</span>
                     </div>
                   )}
                   {calcResults.otMealPay > 0 && (
                     <div className="flex justify-between py-1 border-b border-slate-100">
                       <span>ค่าข้าว OT ({otMealDaysInput} วัน)</span>
-                      <span className="font-bold">฿{calcResults.otMealPay.toLocaleString()}</span>
+                      <span className="font-bold">฿{formatMoneyAuto(calcResults.otMealPay)}</span>
                     </div>
                   )}
                   {calcResults.nightShiftPay > 0 && (
                     <div className="flex justify-between py-1 border-b border-slate-100">
                       <span>ค่ากะดึก ({nightShiftDaysInput} วัน)</span>
-                      <span className="font-bold">฿{calcResults.nightShiftPay.toLocaleString()}</span>
+                      <span className="font-bold">฿{formatMoneyAuto(calcResults.nightShiftPay)}</span>
                     </div>
                   )}
                   {calcResults.diligentPay > 0 && (
                     <div className="flex justify-between py-1 border-b border-slate-100 font-bold text-emerald-800">
                       <span>เบี้ยขยัน (ช่วงไฮซีซัน)</span>
-                      <span>฿{calcResults.diligentPay.toLocaleString()}</span>
+                      <span>฿{formatMoneyAuto(calcResults.diligentPay)}</span>
                     </div>
                   )}
                   {calcResults.vacationRefundPay > 0 && (
                     <div className="flex justify-between py-1 border-b border-slate-100 font-bold text-purple-800">
                       <span>พักร้อนคืนเงิน</span>
-                      <span>฿{calcResults.vacationRefundPay.toLocaleString()}</span>
+                      <span>฿{formatMoneyAuto(calcResults.vacationRefundPay)}</span>
                     </div>
                   )}
                   {calcResults.seniorityPay > 0 && (
                     <div className="flex justify-between py-1 border-b border-slate-100 font-bold text-sky-800">
                       <span>ค่าอายุงานประจำปี</span>
-                      <span>฿{calcResults.seniorityPay.toLocaleString()}</span>
+                      <span>฿{formatMoneyAuto(calcResults.seniorityPay)}</span>
                     </div>
                   )}
                   {calcResults.specialDutyPay > 0 && (
                     <div className="flex justify-between py-1 border-b border-slate-100 font-bold text-amber-800">
                       <span>ค่าจุดพิเศษ</span>
-                      <span>฿{calcResults.specialDutyPay.toLocaleString()}</span>
+                      <span>฿{formatMoneyAuto(calcResults.specialDutyPay)}</span>
                     </div>
                   )}
                   {calcResults.certificatePay > 0 && (
                     <div className="flex justify-between py-1 border-b border-slate-100 font-bold text-teal-800">
                       <span>ค่าวุฒิบัตร</span>
-                      <span>฿{calcResults.certificatePay.toLocaleString()}</span>
+                      <span>฿{formatMoneyAuto(calcResults.certificatePay)}</span>
                     </div>
                   )}
                   {calcResults.kpiPay > 0 && (
                     <div className="flex justify-between py-1 border-b border-slate-100">
                       <span>ค่า KPI</span>
-                      <span className="font-bold">฿{calcResults.kpiPay.toLocaleString()}</span>
+                      <span className="font-bold">฿{formatMoneyAuto(calcResults.kpiPay)}</span>
                     </div>
                   )}
                   {calcResults.housingPay > 0 && (
                     <div className="flex justify-between py-1 border-b border-slate-100">
                       <span>ค่าที่พัก</span>
-                      <span className="font-bold">฿{calcResults.housingPay.toLocaleString()}</span>
+                      <span className="font-bold">฿{formatMoneyAuto(calcResults.housingPay)}</span>
                     </div>
                   )}
                   {calcResults.positionPay > 0 && (
                     <div className="flex justify-between py-1 border-b border-slate-100">
                       <span>ค่าตำแหน่ง</span>
-                      <span className="font-bold">฿{calcResults.positionPay.toLocaleString()}</span>
+                      <span className="font-bold">฿{formatMoneyAuto(calcResults.positionPay)}</span>
                     </div>
                   )}
                   {calcResults.otherIncomePay > 0 && (
                     <div className="flex justify-between py-1 border-b border-slate-100">
                       <span>รายได้เพิ่มเติม</span>
-                      <span className="font-bold">฿{calcResults.otherIncomePay.toLocaleString()}</span>
+                      <span className="font-bold">฿{formatMoneyAuto(calcResults.otherIncomePay)}</span>
                     </div>
                   )}
                   {customEarnings.map((item) => (
                     <div key={item.id} className="flex justify-between py-1 border-b border-slate-100 text-emerald-800 font-bold">
                       <span>{item.name}</span>
-                      <span>+฿{item.amount.toLocaleString()}</span>
+                      <span>+฿{formatMoneyAuto(item.amount)}</span>
                     </div>
                   ))}
                   {calcResults.bonusPay > 0 && (
                     <div className="flex justify-between py-1.5 bg-amber-50 px-2 rounded border border-amber-200 font-bold text-amber-900">
                       <span>🎁 โบนัสประจำปี (จ่าย ธ.ค.)</span>
-                      <span>฿{calcResults.bonusPay.toLocaleString()}</span>
+                      <span>฿{formatMoneyAuto(calcResults.bonusPay)}</span>
                     </div>
                   )}
                   <div className="flex justify-between pt-2 text-sm font-extrabold text-emerald-900 border-t-2 border-emerald-200">
@@ -5640,52 +5819,52 @@ export default function SalaryCalculatorManager({
                 <div className="space-y-1.5 text-xs text-slate-700">
                   <div className="flex justify-between py-1 border-b border-slate-100">
                     <span>หัก ชำระหนี้ กยศ.</span>
-                    <span className="font-bold text-rose-700">฿{calcResults.studentLoan.toLocaleString()}</span>
+                    <span className="font-bold text-rose-700">฿{formatMoneyAuto(calcResults.studentLoan)}</span>
                   </div>
                   <div className="flex justify-between py-1 border-b border-slate-100">
                     <span>เงินสะสม ประกันสังคม</span>
-                    <span className="font-bold text-rose-700">฿{calcResults.socialSecurity.toLocaleString()}</span>
+                    <span className="font-bold text-rose-700">฿{formatMoneyAuto(calcResults.socialSecurity)}</span>
                   </div>
                   {calcResults.kpiDeductionVal > 0 && (
                     <div className="flex justify-between py-1 border-b border-slate-100">
                       <span>หัก KPI</span>
-                      <span className="font-bold text-rose-700">฿{calcResults.kpiDeductionVal.toLocaleString()}</span>
+                      <span className="font-bold text-rose-700">฿{formatMoneyAuto(calcResults.kpiDeductionVal)}</span>
                     </div>
                   )}
                   {calcResults.otherDeductionVal > 0 && (
                     <div className="flex justify-between py-1 border-b border-slate-100">
                       <span>รายการหักอื่นๆ</span>
-                      <span className="font-bold text-rose-700">฿{calcResults.otherDeductionVal.toLocaleString()}</span>
+                      <span className="font-bold text-rose-700">฿{formatMoneyAuto(calcResults.otherDeductionVal)}</span>
                     </div>
                   )}
                   {customDeductions.map((item) => (
                     <div key={item.id} className="flex justify-between py-1 border-b border-slate-100 text-rose-800 font-bold">
                       <span>{item.name}</span>
-                      <span>-฿{item.amount.toLocaleString()}</span>
+                      <span>-฿{formatMoneyAuto(item.amount)}</span>
                     </div>
                   ))}
                   <div className="flex justify-between pt-2 text-sm font-extrabold text-rose-900 border-t-2 border-rose-200">
                     <span>รวมรายการหัก</span>
-                    <span>฿{calcResults.totalDeductions.toLocaleString()}</span>
+                    <span>฿{formatMoneyAuto(calcResults.totalDeductions)}</span>
                   </div>
                 </div>
               </div>
             </div>
 
             {/* Net Salary Bottom Strip */}
-            <div className="bg-gradient-to-r from-indigo-950 via-slate-900 to-indigo-950 border border-indigo-500/30 text-white p-5 rounded-2xl flex flex-col md:flex-row justify-between items-stretch md:items-center gap-4 shadow-xl">
+            <div className="payslip-net-strip bg-gradient-to-r from-indigo-950 via-slate-900 to-indigo-950 border border-indigo-500/30 text-white p-5 rounded-2xl flex flex-col md:flex-row justify-between items-stretch md:items-center gap-4 shadow-xl">
               <div className="space-y-1">
                 <span className="text-xs text-indigo-300 block uppercase font-bold tracking-wider flex items-center gap-1.5">
                   <Coins className="w-4 h-4 text-emerald-400" />
                   <span>ยอดเงินเดือนสุทธิประจำงวด {calcResults.separateMealPay ? "(ไม่รวมค่าข้าวเข้าบัตร)" : ""}</span>
                 </span>
                 <div className="text-xs text-slate-300 flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span>ยอดคำนวณสุทธิ: <strong className="text-white">฿{calculatedNetSalary.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
-                  <span>(รายได้เงินสด ฿{calcResults.grossSalaryCash.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} - รายการหัก ฿{calcResults.totalDeductions.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})</span>
+                  <span>ยอดคำนวณสุทธิ: <strong className="text-white">฿{formatMoney2(calculatedNetSalary)}</strong></span>
+                  <span>(รายได้เงินสด ฿{formatMoney2(calcResults.grossSalaryCash)} - รายการหัก ฿{formatMoney2(calcResults.totalDeductions)})</span>
                 </div>
                 {calcResults.separateMealPay && (
                   <span className="block text-amber-300 font-medium text-[11px] pt-0.5">
-                    💳 ค่าข้าวเข้าบัตรพนักงานต่างหาก: ฿{calcResults.mealPay.toLocaleString()}
+                    💳 ค่าข้าวเข้าบัตรพนักงานต่างหาก: ฿{formatMoneyAuto(calcResults.mealPay)}
                   </span>
                 )}
               </div>
@@ -5694,7 +5873,7 @@ export default function SalaryCalculatorManager({
                 <div className="text-right">
                   <span className="text-[10px] text-slate-300 block font-semibold uppercase">เงินที่ได้รับจริง (โอนเข้าบัญชี)</span>
                   <div className="text-2xl sm:text-3xl font-black text-emerald-300 tracking-tight">
-                    ฿{actualSalaryReceived.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    ฿{formatMoney2(actualSalaryReceived)}
                   </div>
                 </div>
                 {salaryDiff !== 0 && (
@@ -5703,10 +5882,24 @@ export default function SalaryCalculatorManager({
                       ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" 
                       : "bg-rose-500/20 text-rose-300 border-rose-500/40"
                   }`}>
-                    {salaryDiff > 0 ? `+฿${salaryDiff.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `-฿${Math.abs(salaryDiff).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                    {salaryDiff > 0 ? `+฿${formatMoney2(salaryDiff)}` : `-฿${formatMoney2(Math.abs(salaryDiff))}`}
                     <span className="block text-[9px] font-normal opacity-80">ส่วนต่าง</span>
                   </div>
                 )}
+              </div>
+            </div>
+
+            {/* Print-Only Signature Lines */}
+            <div className="hidden print:grid grid-cols-2 gap-12 pt-10 text-xs text-slate-700">
+              <div className="text-center space-y-2">
+                <div className="border-b border-slate-400 h-8 mx-6" />
+                <p className="font-semibold">ผู้จ่ายเงิน / ฝ่ายบุคคล</p>
+                <p className="text-[10px] text-slate-500">วันที่: ____ / ____ / ________</p>
+              </div>
+              <div className="text-center space-y-2">
+                <div className="border-b border-slate-400 h-8 mx-6" />
+                <p className="font-semibold">ผู้รับเงิน</p>
+                <p className="text-[10px] text-slate-500">วันที่: ____ / ____ / ________</p>
               </div>
             </div>
           </div>
