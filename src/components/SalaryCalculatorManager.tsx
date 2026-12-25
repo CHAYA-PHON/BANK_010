@@ -144,12 +144,21 @@ export interface DailyAttendance {
   otRequestStatus?: OtRequestStoredStatus; // สถานะคำขอ OT ("approved" | "pending" | "none")
   otStartDateTime?: string; // เริ่ม OT เช่น "2026-12-01 18:00"
   otEndDateTime?: string; // สิ้นสุด OT เช่น "2026-12-01 21:00"
+  travelAllowanceOverride?: number; // แก้ไขค่าเดินทางเฉพาะวัน (undefined = ใช้ตามกฎ)
+  mealAllowanceOverride?: number; // แก้ไขค่าอาหารเฉพาะวัน (undefined = ใช้ตามกฎ)
+  otMealAllowanceOverride?: number; // แก้ไขค่าข้าว OT เฉพาะวัน (undefined = ใช้ตามกฎ เช่น OT < 2.5 แต่เดือนนี้ได้)
 }
 
 const getNowHHmm = () => {
   const now = new Date();
   return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
 };
+
+const formatMoney2 = (val: number) =>
+  (Number.isFinite(val) ? val : 0).toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 
 const getTodayDateStr = () => {
   const now = new Date();
@@ -782,6 +791,12 @@ export default function SalaryCalculatorManager({
   const [leaveReqReason, setLeaveReqReason] = useState<string>("");
   const [leaveReqError, setLeaveReqError] = useState<string | null>(null);
 
+  // Per-day allowance override modal state (ค่าเดินทาง / ค่าอาหาร / ค่าข้าว OT)
+  const [allowanceEditIdx, setAllowanceEditIdx] = useState<number | null>(null);
+  const [allowanceEditTravel, setAllowanceEditTravel] = useState<string>("");
+  const [allowanceEditMeal, setAllowanceEditMeal] = useState<string>("");
+  const [allowanceEditOtMeal, setAllowanceEditOtMeal] = useState<string>("");
+
   // Custom Earnings & Custom Deductions List State (+KPI *ตักจับงานขาด, -KPI *ส่งงานเกิน, ฯลฯ)
   const [customEarnings, setCustomEarnings] = useState<CustomAdjustmentItem[]>([]);
   const [customDeductions, setCustomDeductions] = useState<CustomAdjustmentItem[]>([]);
@@ -1262,6 +1277,13 @@ export default function SalaryCalculatorManager({
     }
     if (item.isNightShift) score += 1;
     if (item.otRequestSubmitted || item.otTransactionId || (item.otRequestStatus && item.otRequestStatus !== "none")) {
+      score += 3;
+    }
+    if (
+      typeof item.travelAllowanceOverride === "number" ||
+      typeof item.mealAllowanceOverride === "number" ||
+      typeof item.otMealAllowanceOverride === "number"
+    ) {
       score += 3;
     }
     if (
@@ -2221,10 +2243,114 @@ export default function SalaryCalculatorManager({
     });
   };
 
+  // Compute effective daily allowances (rule defaults with optional per-day emergency overrides)
+  const getEffectiveDailyAllowances = (log: DailyAttendance) => {
+    const isNormalWork = log.status === "work" || log.status === "compensatory_work";
+    const isHolidayOrOff =
+      log.status === "off" || log.status === "public_holiday" || log.status === "shifted_holiday";
+    const totalOtHoursInDay = (log.ot10Hours || 0) + (log.ot15Hours || 0) + (log.ot30Hours || 0);
+    const workedOnHoliday = isHolidayOrOff && totalOtHoursInDay > 0;
+    const totalOt15And30 = (log.ot15Hours || 0) + (log.ot30Hours || 0);
+
+    const defaultTravel = isNormalWork || workedOnHoliday ? config.travelAllowanceDaily : 0;
+    const defaultMeal = isNormalWork || workedOnHoliday ? config.mealAllowanceDaily : 0;
+    const defaultOtMeal = totalOt15And30 >= 2.5 ? config.otMealAllowanceDaily : 0;
+
+    const travelCustom = typeof log.travelAllowanceOverride === "number";
+    const mealCustom = typeof log.mealAllowanceOverride === "number";
+    const otMealCustom = typeof log.otMealAllowanceOverride === "number";
+
+    return {
+      defaultTravel,
+      defaultMeal,
+      defaultOtMeal,
+      travel: travelCustom ? log.travelAllowanceOverride! : defaultTravel,
+      meal: mealCustom ? log.mealAllowanceOverride! : defaultMeal,
+      otMeal: otMealCustom ? log.otMealAllowanceOverride! : defaultOtMeal,
+      travelCustom,
+      mealCustom,
+      otMealCustom,
+      hasAnyCustom: travelCustom || mealCustom || otMealCustom,
+      workedOnHoliday,
+      isNormalWork,
+    };
+  };
+
+  const dailyAllowanceTotals = useMemo(() => {
+    let travelTotal = 0;
+    let mealTotal = 0;
+    let otMealTotal = 0;
+    let travelDays = 0;
+    let otMealDays = 0;
+    let hasAnyOverride = false;
+    dailyLogs.forEach((log) => {
+      const eff = getEffectiveDailyAllowances(log);
+      travelTotal += eff.travel;
+      mealTotal += eff.meal;
+      otMealTotal += eff.otMeal;
+      if (eff.travel > 0 || eff.meal > 0) travelDays++;
+      if (eff.otMeal > 0) otMealDays++;
+      if (eff.hasAnyCustom) hasAnyOverride = true;
+    });
+    return { travelTotal, mealTotal, otMealTotal, travelDays, otMealDays, hasAnyOverride };
+  }, [dailyLogs, config.travelAllowanceDaily, config.mealAllowanceDaily, config.otMealAllowanceDaily]);
+
+  const openAllowanceEditModal = (idx: number) => {
+    const row = dailyLogs[idx];
+    if (!row) return;
+    const eff = getEffectiveDailyAllowances(row);
+    setAllowanceEditIdx(idx);
+    setAllowanceEditTravel(String(eff.travel));
+    setAllowanceEditMeal(String(eff.meal));
+    setAllowanceEditOtMeal(String(eff.otMeal));
+  };
+
+  const handleSaveAllowanceOverride = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (allowanceEditIdx === null) return;
+    const row = dailyLogs[allowanceEditIdx];
+    if (!row) return;
+    const eff = getEffectiveDailyAllowances(row);
+    const parseVal = (raw: string) => {
+      const n = Number(raw);
+      return Number.isFinite(n) && n >= 0 ? n : 0;
+    };
+    const nextTravel = parseVal(allowanceEditTravel);
+    const nextMeal = parseVal(allowanceEditMeal);
+    const nextOtMeal = parseVal(allowanceEditOtMeal);
+
+    updateDailyLogRow(allowanceEditIdx, {
+      travelAllowanceOverride: nextTravel !== eff.defaultTravel ? nextTravel : undefined,
+      mealAllowanceOverride: nextMeal !== eff.defaultMeal ? nextMeal : undefined,
+      otMealAllowanceOverride: nextOtMeal !== eff.defaultOtMeal ? nextOtMeal : undefined,
+    });
+    setAttendanceFeedback({
+      type: "success",
+      text: `อัปเดตสวัสดิการวันที่ ${row.day}: ค่าเดินทาง ฿${nextTravel}, ค่าอาหาร ฿${nextMeal}, ค่าข้าว OT ฿${nextOtMeal}`,
+    });
+    setAllowanceEditIdx(null);
+  };
+
+  const handleResetAllowanceOverride = () => {
+    if (allowanceEditIdx === null) return;
+    const row = dailyLogs[allowanceEditIdx];
+    if (!row) return;
+    updateDailyLogRow(allowanceEditIdx, {
+      travelAllowanceOverride: undefined,
+      mealAllowanceOverride: undefined,
+      otMealAllowanceOverride: undefined,
+    });
+    setAttendanceFeedback({
+      type: "success",
+      text: `คืนค่าสวัสดิการวันที่ ${row.day} เป็นตามกฎอัตโนมัติแล้ว`,
+    });
+    setAllowanceEditIdx(null);
+  };
+
   // Re-calculate totals from daily logs automatically
   useEffect(() => {
     if (!dailyLogs || dailyLogs.length === 0) return;
-    let totalAllowanceDays = 0; // Days that qualify for daily travel allowance (50฿) & meal allowance (47฿)
+    let totalAllowanceDays = 0; // Days that qualify for daily travel allowance (50฿) & meal allowance (50฿)
     let ot15 = 0;
     let ot10 = 0;
     let ot30 = 0;
@@ -2238,14 +2364,8 @@ export default function SalaryCalculatorManager({
     let shiftHoliday = 0;
 
     dailyLogs.forEach((log) => {
-      const isNormalWork = log.status === "work" || log.status === "compensatory_work";
-      const isHolidayOrOff = log.status === "off" || log.status === "public_holiday" || log.status === "shifted_holiday";
-      const totalOtHoursInDay = (log.ot10Hours || 0) + (log.ot15Hours || 0) + (log.ot30Hours || 0);
-      const workedOnHoliday = isHolidayOrOff && totalOtHoursInDay > 0;
-
-      // Rule: Travel allowance & Meal allowance are earned on normal/compensatory work days AND when coming in to work/OT on holidays/off days.
-      // Leave days (ลากิจ/ลาป่วย/ลาพักร้อน), absent days (ขาดงาน), and unworked holiday days DO NOT get travel or meal allowance.
-      if (isNormalWork || workedOnHoliday) {
+      const eff = getEffectiveDailyAllowances(log);
+      if (eff.travel > 0 || eff.meal > 0) {
         totalAllowanceDays++;
       }
 
@@ -2260,9 +2380,8 @@ export default function SalaryCalculatorManager({
       ot10 += log.ot10Hours || 0;
       ot30 += log.ot30Hours || 0;
 
-      // OT meal rule: OT 1.5 + OT 3.0 >= 2.5 hours
-      const totalOtInDay = (log.ot15Hours || 0) + (log.ot30Hours || 0);
-      if (totalOtInDay >= 2.5) {
+      // OT meal rule: OT 1.5 + OT 3.0 >= 2.5 hours OR per-day emergency override > 0
+      if (eff.otMeal > 0) {
         otMealDays++;
       }
     });
@@ -2279,7 +2398,7 @@ export default function SalaryCalculatorManager({
     setVacationLeaveDays(vLeave);
     setPublicHolidayCount(pubHoliday);
     setShiftedHolidayCount(shiftHoliday);
-  }, [dailyLogs]);
+  }, [dailyLogs, config.travelAllowanceDaily, config.mealAllowanceDaily, config.otMealAllowanceDaily]);
 
   // Effective Base Salary considering Salary Raises Schedule
   const effectiveBaseSalary = useMemo(() => {
@@ -2451,10 +2570,11 @@ export default function SalaryCalculatorManager({
     const ot30Pay = ot30HoursInput * ot3Rate;
     const totalOTPay = ot15Pay + ot10Pay + ot30Pay;
 
-    // Daily Allowances
-    const mealPay = workDaysInput * config.mealAllowanceDaily;
-    const travelPay = workDaysInput * config.travelAllowanceDaily;
-    const otMealPay = otMealDaysInput * config.otMealAllowanceDaily;
+    // Daily Allowances (uses exact per-day sums when any row has a manual override)
+    const usePerDayTotals = dailyLogs.length > 0 && dailyAllowanceTotals.hasAnyOverride;
+    const mealPay = usePerDayTotals ? dailyAllowanceTotals.mealTotal : workDaysInput * config.mealAllowanceDaily;
+    const travelPay = usePerDayTotals ? dailyAllowanceTotals.travelTotal : workDaysInput * config.travelAllowanceDaily;
+    const otMealPay = usePerDayTotals ? dailyAllowanceTotals.otMealTotal : otMealDaysInput * config.otMealAllowanceDaily;
     const nightShiftPay = nightShiftDaysInput * config.nightShiftAllowanceDaily;
 
     const separateMealPay = config.separateMealPay !== false;
@@ -2574,6 +2694,8 @@ export default function SalaryCalculatorManager({
     annualBonusInput,
     studentLoanInput,
     socialSecurityInput,
+    dailyLogs.length,
+    dailyAllowanceTotals,
   ]);
 
   // Salary Raise Handlers for Settings Modal
@@ -2855,11 +2977,11 @@ export default function SalaryCalculatorManager({
         finalNet = finalRecordedAmt;
         finalGross = Math.max(finalRecordedAmt, estGrossCash);
       } else if (monthKey === selectedMonth && calcResults) {
-        // If current selected month and not recorded yet, use live calculated values from app state
-        finalNet = Math.round(calcResults.netSalary);
-        finalOT = Math.round(calcResults.totalOTPay);
-        finalMeal = Math.round(calcResults.mealPay);
-        finalGross = Math.round(calcResults.grossEarnings);
+        // If current selected month and not recorded yet, use live calculated values with satang precision
+        finalNet = Number(calcResults.netSalary.toFixed(2));
+        finalOT = Number(calcResults.totalOTPay.toFixed(2));
+        finalMeal = Number(calcResults.mealPay.toFixed(2));
+        finalGross = Number(calcResults.grossEarnings.toFixed(2));
       }
 
       totalNet += finalNet;
@@ -2963,8 +3085,8 @@ export default function SalaryCalculatorManager({
       `• เงินที่ได้รับจริง (โอนเข้าบัญชี): ฿${actualAmt.toLocaleString()}`,
       `• หมายเหตุส่วนต่าง: ${diffNoteStr}`,
       `----------------------------------------`,
-      `• ฐานเงินเดือน/ค่าแรง: ฿${calcResults.periodBaseSalary.toLocaleString(undefined, { maximumFractionDigits: 2 })}`,
-      `• รวม OT: ฿${calcResults.totalOTPay.toLocaleString()} (OT 1.0 = ${ot10HoursInput}ชม., OT 1.5 = ${ot15HoursInput}ชม., OT 3.0 = ${ot30HoursInput}ชม.)`,
+      `• ฐานเงินเดือน/ค่าแรง: ฿${formatMoney2(calcResults.periodBaseSalary)}`,
+      `• รวม OT: ฿${formatMoney2(calcResults.totalOTPay)} (OT 1.0 = ${ot10HoursInput}ชม., OT 1.5 = ${ot15HoursInput}ชม., OT 3.0 = ${ot30HoursInput}ชม.)`,
       `• ค่าเดินทาง: ฿${calcResults.travelPay.toLocaleString()} ${calcResults.separateMealPay ? `(ค่าข้าวแยกเข้าบัตรพนักงาน ฿${calcResults.mealPay.toLocaleString()})` : `• ค่าข้าว: ฿${calcResults.mealPay.toLocaleString()}`}`,
     ];
     if (calcResults.otMealPay > 0) {
@@ -3404,8 +3526,8 @@ export default function SalaryCalculatorManager({
                     className="w-full px-3 py-2 bg-[#1e293b] border border-white/10 rounded-xl text-white font-bold text-base focus:outline-hidden focus:border-indigo-500"
                   />
                   <div className="text-[11px] text-indigo-300 flex justify-between pt-1">
-                    <span>ค่าข้าว ({config.mealAllowanceDaily}฿/วัน): ฿{(workDaysInput * config.mealAllowanceDaily).toLocaleString()}</span>
-                    <span>ค่าเดินทาง ({config.travelAllowanceDaily}฿/วัน): ฿{(workDaysInput * config.travelAllowanceDaily).toLocaleString()}</span>
+                    <span>ค่าข้าว ({config.mealAllowanceDaily}฿/วัน): ฿{calcResults.mealPay.toLocaleString()}</span>
+                    <span>ค่าเดินทาง ({config.travelAllowanceDaily}฿/วัน): ฿{calcResults.travelPay.toLocaleString()}</span>
                   </div>
                 </div>
 
@@ -4008,15 +4130,15 @@ export default function SalaryCalculatorManager({
               <div className="space-y-2 border-t border-white/10 pt-4 text-xs">
                 <div className="flex justify-between items-center text-slate-300">
                   <span>ฐานเงินเดือน / ค่าแรงงวดนี้:</span>
-                  <span className="font-bold text-white">฿{Math.round(calcResults.periodBaseSalary).toLocaleString()}</span>
+                  <span className="font-bold text-white">฿{formatMoney2(calcResults.periodBaseSalary)}</span>
                 </div>
                 <div className="flex justify-between items-center text-slate-300">
                   <span>รวมเงิน OT ทั้งหมด:</span>
-                  <span className="font-bold text-emerald-400">+฿{Math.round(calcResults.totalOTPay).toLocaleString()}</span>
+                  <span className="font-bold text-emerald-400">+฿{formatMoney2(calcResults.totalOTPay)}</span>
                 </div>
                 <div className="flex justify-between items-center text-slate-300">
                   <span>รวมสวัสดิการ & รายรับเพิ่มเติม:</span>
-                  <span className="font-bold text-emerald-400">+฿{Math.round(calcResults.mealPay + calcResults.travelPay + calcResults.otMealPay + calcResults.nightShiftPay + calcResults.kpiPay + calcResults.housingPay + calcResults.positionPay + calcResults.otherIncomePay + calcResults.diligentPay + calcResults.vacationRefundPay + calcResults.seniorityPay + calcResults.specialDutyPay + calcResults.certificatePay).toLocaleString()}</span>
+                  <span className="font-bold text-emerald-400">+฿{formatMoney2(calcResults.mealPay + calcResults.travelPay + calcResults.otMealPay + calcResults.nightShiftPay + calcResults.kpiPay + calcResults.housingPay + calcResults.positionPay + calcResults.otherIncomePay + calcResults.diligentPay + calcResults.vacationRefundPay + calcResults.seniorityPay + calcResults.specialDutyPay + calcResults.certificatePay)}</span>
                 </div>
                 {calcResults.bonusPay > 0 && (
                   <div className="flex justify-between items-center text-amber-300 font-bold">
@@ -4880,65 +5002,112 @@ export default function SalaryCalculatorManager({
                       </td>
 
                       <td className="py-2 px-3 align-top">
-                        <div className="flex flex-wrap items-center gap-1 min-w-[165px]">
-                          {isNormalWork && (
-                            <span className="px-2 py-0.5 bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 rounded-md text-[10px] font-bold whitespace-nowrap">
-                              🚗 +{config.travelAllowanceDaily}฿ 🍚 +{config.mealAllowanceDaily}฿
-                              {isCompensatoryWork ? " (ทดแทนวันหยุด)" : ""}
-                            </span>
-                          )}
-                          {isCompensatoryWork && (
-                            <span className="text-[10px] text-teal-300 whitespace-nowrap">
-                              ค่าแรงปกติ • ไม่ได้ OT 1.0
-                            </span>
-                          )}
-                          {workedOnHoliday && (
-                            <span className="px-2 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-md text-[10px] font-bold whitespace-nowrap">
-                              🚗 +{config.travelAllowanceDaily}฿ 🍚 +{config.mealAllowanceDaily}฿ (ทำงานวันหยุด)
-                            </span>
-                          )}
-                          {isOtMealQualify && (
-                            <span className="px-2 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-md text-[10px] font-bold flex items-center gap-0.5 whitespace-nowrap">
-                              <Coffee className="w-3 h-3 shrink-0" /> ข้าว OT +{config.otMealAllowanceDaily}฿
-                            </span>
-                          )}
-                          {isPaidLeaveDay && (
-                            <span className="text-slate-500 text-[10px] whitespace-nowrap">
-                              ❌ วันลา (ไม่ได้ค่าเดินทาง/อาหาร)
-                            </span>
-                          )}
-                          {isUnpaidLeaveDay && (
-                            <span className="text-orange-300 text-[10px] whitespace-nowrap">
-                              🟠 ไม่รับค่าจ้าง • ไม่หักสิทธิ์วันลา
-                            </span>
-                          )}
-                          {isAbsentDay && (
-                            <span className="text-red-400/90 text-[10px] whitespace-nowrap">
-                              ⛔️ ขาดงาน (ไม่ได้ค่าเดินทาง/อาหาร)
-                            </span>
-                          )}
-                          {isHolidayOrOff && !workedOnHoliday && (
-                            <span className="text-slate-500 text-[10px] whitespace-nowrap">
-                              ⚪️ วันหยุด (ไม่ได้มาทำงาน)
-                            </span>
-                          )}
-                          {(() => {
-                            const otSt = getOtDisplayStatus(log);
-                            if (otSt !== "approved" && otSt !== "pending" && otSt !== "ready_to_submit") {
-                              return null;
-                            }
-                            const otMeta = OT_STATUS_META[otSt];
-                            return (
-                              <button
-                                type="button"
-                                onClick={() => setActiveTab("ot")}
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap cursor-pointer ${otMeta.badgeClass}`}
-                              >
-                                OT: {otMeta.label}
-                              </button>
-                            );
-                          })()}
-                        </div>
+                        {(() => {
+                          const eff = getEffectiveDailyAllowances(log);
+                          const hasOtHours = (log.ot15Hours || 0) + (log.ot10Hours || 0) + (log.ot30Hours || 0) > 0;
+                          return (
+                            <div className="flex flex-wrap items-center gap-1 min-w-[175px]">
+                              {(isNormalWork || workedOnHoliday || eff.travel > 0 || eff.meal > 0 || eff.travelCustom || eff.mealCustom) && (
+                                <button
+                                  type="button"
+                                  onClick={() => openAllowanceEditModal(idx)}
+                                  title="คลิกเพื่อแก้ไขค่าเดินทาง / ค่าอาหาร / ค่าข้าว OT ของวันนี้"
+                                  className={`px-2 py-0.5 border rounded-md text-[10px] font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
+                                    eff.travelCustom || eff.mealCustom
+                                      ? "bg-sky-500/20 text-sky-200 border-sky-400/50 hover:bg-sky-500/30"
+                                      : workedOnHoliday
+                                      ? "bg-amber-500/20 text-amber-300 border-amber-500/30 hover:bg-amber-500/30"
+                                      : "bg-emerald-500/15 text-emerald-300 border-emerald-500/25 hover:bg-emerald-500/25"
+                                  }`}
+                                >
+                                  <span>
+                                    🚗 {eff.travel > 0 ? `+${eff.travel}฿` : "0฿"} 🍚 {eff.meal > 0 ? `+${eff.meal}฿` : "0฿"}
+                                    {isCompensatoryWork ? " (ทดแทน)" : workedOnHoliday ? " (วันหยุด)" : ""}
+                                  </span>
+                                  <Edit className="w-2.5 h-2.5 opacity-75 shrink-0" />
+                                </button>
+                              )}
+                              {isCompensatoryWork && (
+                                <span className="text-[10px] text-teal-300 whitespace-nowrap">
+                                  ค่าแรงปกติ • ไม่ได้ OT 1.0
+                                </span>
+                              )}
+                              {eff.otMeal > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openAllowanceEditModal(idx)}
+                                  title="คลิกเพื่อแก้ไขค่าข้าว OT ของวันนี้"
+                                  className={`px-2 py-0.5 border rounded-md text-[10px] font-bold flex items-center gap-0.5 whitespace-nowrap cursor-pointer transition-colors ${
+                                    eff.otMealCustom
+                                      ? "bg-sky-500/20 text-sky-200 border-sky-400/50 hover:bg-sky-500/30"
+                                      : "bg-amber-500/20 text-amber-300 border-amber-500/30 hover:bg-amber-500/30"
+                                  }`}
+                                >
+                                  <Coffee className="w-3 h-3 shrink-0" /> ข้าว OT +{eff.otMeal}฿
+                                  {eff.otMealCustom ? " (แก้เอง)" : ""}
+                                </button>
+                              ) : (isNormalWork || workedOnHoliday || hasOtHours || eff.otMealCustom) ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openAllowanceEditModal(idx)}
+                                  title="คลิกเพื่อเพิ่มค่าข้าว OT กรณีพิเศษ/ฉุกเฉิน"
+                                  className="px-2 py-0.5 border border-dashed border-amber-500/35 bg-amber-500/5 hover:bg-amber-500/15 text-amber-300/80 rounded-md text-[10px] font-semibold flex items-center gap-0.5 whitespace-nowrap cursor-pointer transition-colors"
+                                >
+                                  <Coffee className="w-2.5 h-2.5 shrink-0" />{" "}
+                                  {eff.otMealCustom ? "ข้าว OT 0฿ (แก้เอง)" : "+ ข้าว OT"}
+                                </button>
+                              ) : null}
+                              {isPaidLeaveDay && eff.travel === 0 && eff.meal === 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => openAllowanceEditModal(idx)}
+                                  className="text-slate-500 hover:text-slate-300 text-[10px] whitespace-nowrap cursor-pointer"
+                                >
+                                  ❌ วันลา (ไม่ได้ค่าเดินทาง/อาหาร)
+                                </button>
+                              )}
+                              {isUnpaidLeaveDay && (
+                                <span className="text-orange-300 text-[10px] whitespace-nowrap">
+                                  🟠 ไม่รับค่าจ้าง • ไม่หักสิทธิ์วันลา
+                                </span>
+                              )}
+                              {isAbsentDay && eff.travel === 0 && eff.meal === 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => openAllowanceEditModal(idx)}
+                                  className="text-red-400/90 hover:text-red-300 text-[10px] whitespace-nowrap cursor-pointer"
+                                >
+                                  ⛔️ ขาดงาน (ไม่ได้ค่าเดินทาง/อาหาร)
+                                </button>
+                              )}
+                              {isHolidayOrOff && !workedOnHoliday && eff.travel === 0 && eff.meal === 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => openAllowanceEditModal(idx)}
+                                  className="text-slate-500 hover:text-slate-300 text-[10px] whitespace-nowrap cursor-pointer"
+                                >
+                                  ⚪️ วันหยุด (ไม่ได้มาทำงาน)
+                                </button>
+                              )}
+                              {(() => {
+                                const otSt = getOtDisplayStatus(log);
+                                if (otSt !== "approved" && otSt !== "pending" && otSt !== "ready_to_submit") {
+                                  return null;
+                                }
+                                const otMeta = OT_STATUS_META[otSt];
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveTab("ot")}
+                                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap cursor-pointer ${otMeta.badgeClass}`}
+                                  >
+                                    OT: {otMeta.label}
+                                  </button>
+                                );
+                              })()}
+                            </div>
+                          );
+                        })()}
                       </td>
                     </tr>
                   );
@@ -5339,24 +5508,24 @@ export default function SalaryCalculatorManager({
                 <div className="space-y-1.5 text-xs text-slate-700">
                   <div className="flex justify-between py-1 border-b border-slate-100">
                     <span>ฐานเงินเดือน / ค่าแรงงวดนี้</span>
-                    <span className="font-bold">฿{Math.round(calcResults.periodBaseSalary).toLocaleString()}</span>
+                    <span className="font-bold">฿{formatMoney2(calcResults.periodBaseSalary)}</span>
                   </div>
                   {calcResults.ot15Pay > 0 && (
                     <div className="flex justify-between py-1 border-b border-slate-100">
                       <span>ค่า OT 1.5 ({ot15HoursInput} ชม.)</span>
-                      <span className="font-bold text-emerald-700">฿{Math.round(calcResults.ot15Pay).toLocaleString()}</span>
+                      <span className="font-bold text-emerald-700">฿{formatMoney2(calcResults.ot15Pay)}</span>
                     </div>
                   )}
                   {calcResults.ot10Pay > 0 && (
                     <div className="flex justify-between py-1 border-b border-slate-100">
                       <span>ค่า OT 1.0 ({ot10HoursInput} ชม.)</span>
-                      <span className="font-bold text-emerald-700">฿{Math.round(calcResults.ot10Pay).toLocaleString()}</span>
+                      <span className="font-bold text-emerald-700">฿{formatMoney2(calcResults.ot10Pay)}</span>
                     </div>
                   )}
                   {calcResults.ot30Pay > 0 && (
                     <div className="flex justify-between py-1 border-b border-slate-100">
                       <span>ค่า OT 3.0 ({ot30HoursInput} ชม.)</span>
-                      <span className="font-bold text-emerald-700">฿{Math.round(calcResults.ot30Pay).toLocaleString()}</span>
+                      <span className="font-bold text-emerald-700">฿{formatMoney2(calcResults.ot30Pay)}</span>
                     </div>
                   )}
                   {calcResults.mealPay > 0 && (
@@ -5458,7 +5627,7 @@ export default function SalaryCalculatorManager({
                   )}
                   <div className="flex justify-between pt-2 text-sm font-extrabold text-emerald-900 border-t-2 border-emerald-200">
                     <span>รวมรายได้ทั้งหมด</span>
-                    <span>฿{Math.round(calcResults.grossEarnings).toLocaleString()}</span>
+                    <span>฿{formatMoney2(calcResults.grossEarnings)}</span>
                   </div>
                 </div>
               </div>
@@ -6619,6 +6788,166 @@ export default function SalaryCalculatorManager({
           </div>
         </div>
       )}
+
+      {/* Per-day Allowance Override Modal (แก้ไข ค่าเดินทาง / ค่าอาหาร / ค่าข้าว OT เฉพาะวัน) */}
+      {allowanceEditIdx !== null && dailyLogs[allowanceEditIdx] && (() => {
+        const targetRow = dailyLogs[allowanceEditIdx];
+        const eff = getEffectiveDailyAllowances(targetRow);
+        return (
+          <div
+            className="fixed inset-0 z-[120] bg-black/75 backdrop-blur-sm flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] sm:p-4"
+            onClick={() => setAllowanceEditIdx(null)}
+          >
+            <form
+              onSubmit={handleSaveAllowanceOverride}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-[#162032] border border-white/15 rounded-3xl p-5 shadow-2xl space-y-4"
+            >
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Edit className="w-4 h-4 text-sky-400" />
+                  <span>แก้ไขสวัสดิการประจำวัน (วันที่ {targetRow.day})</span>
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setAllowanceEditIdx(null)}
+                  className="p-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                ใช้สำหรับปรับแก้ไขกรณีพิเศษ/ฉุกเฉินเฉพาะวันนี้ (เช่น OT ไม่ถึง 2.5 ชม. แต่เดือนนี้ได้รับค่าข้าว OT) ระบบจะบันทึกค่านี้ลงฐานข้อมูลและคำนวณรวมในเงินเดือนอัตโนมัติ
+              </p>
+
+              <div className="space-y-3 text-xs">
+                <div className="bg-white/5 border border-white/10 rounded-2xl p-3 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-200">🚗 ค่าเดินทาง (฿)</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setAllowanceEditTravel("0")}
+                        className="px-2 py-0.5 bg-white/5 hover:bg-white/15 text-slate-300 rounded-md text-[10px] font-bold cursor-pointer"
+                      >
+                        ปิด 0฿
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAllowanceEditTravel(String(config.travelAllowanceDaily))}
+                        className="px-2 py-0.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded-md text-[10px] font-bold cursor-pointer"
+                      >
+                        +{config.travelAllowanceDaily}฿
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={allowanceEditTravel}
+                    onChange={(e) => setAllowanceEditTravel(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#0f172a] border border-white/15 rounded-xl text-white font-bold text-xs focus:border-sky-400 focus:outline-hidden"
+                  />
+                </div>
+
+                <div className="bg-white/5 border border-white/10 rounded-2xl p-3 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-200">🍚 ค่าอาหารเข้าบัตร (฿)</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setAllowanceEditMeal("0")}
+                        className="px-2 py-0.5 bg-white/5 hover:bg-white/15 text-slate-300 rounded-md text-[10px] font-bold cursor-pointer"
+                      >
+                        ปิด 0฿
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAllowanceEditMeal(String(config.mealAllowanceDaily))}
+                        className="px-2 py-0.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded-md text-[10px] font-bold cursor-pointer"
+                      >
+                        +{config.mealAllowanceDaily}฿
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={allowanceEditMeal}
+                    onChange={(e) => setAllowanceEditMeal(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#0f172a] border border-white/15 rounded-xl text-white font-bold text-xs focus:border-sky-400 focus:outline-hidden"
+                  />
+                </div>
+
+                <div className="bg-amber-500/10 border border-amber-500/25 rounded-2xl p-3 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-amber-200 flex items-center gap-1">
+                      <Coffee className="w-3.5 h-3.5 text-amber-400" />
+                      ค่าข้าว OT (฿)
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setAllowanceEditOtMeal("0")}
+                        className="px-2 py-0.5 bg-white/5 hover:bg-white/15 text-slate-300 rounded-md text-[10px] font-bold cursor-pointer"
+                      >
+                        ปิด 0฿
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAllowanceEditOtMeal(String(config.otMealAllowanceDaily))}
+                        className="px-2 py-0.5 bg-amber-500/25 hover:bg-amber-500/35 text-amber-200 rounded-md text-[10px] font-bold cursor-pointer"
+                      >
+                        +{config.otMealAllowanceDaily}฿
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={allowanceEditOtMeal}
+                    onChange={(e) => setAllowanceEditOtMeal(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#0f172a] border border-amber-500/35 rounded-xl text-amber-200 font-bold text-xs focus:border-amber-400 focus:outline-hidden"
+                  />
+                  <div className="text-[10px] text-amber-200/75">
+                    ค่าตามกฎปกติ: ฿{eff.defaultOtMeal} (OT 1.5+3.0 ปัจจุบัน {(targetRow.ot15Hours || 0) + (targetRow.ot30Hours || 0)} ชม.)
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={handleResetAllowanceOverride}
+                  className="px-3 py-2 bg-white/5 hover:bg-white/10 text-slate-300 rounded-xl text-[11px] font-bold cursor-pointer"
+                >
+                  คืนค่าตามกฎอัตโนมัติ
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAllowanceEditIdx(null)}
+                    className="px-3.5 py-2 bg-white/10 hover:bg-white/15 text-slate-300 rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    ยกเลิก
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    บันทึก
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
     </div>
   );
 }
