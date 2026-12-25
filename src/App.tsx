@@ -2125,7 +2125,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#090d16] text-slate-100 font-sans selection:bg-indigo-500/30 relative overflow-x-hidden pb-24 md:pb-12">
+    <div className="min-h-screen bg-[#090d16] text-slate-100 font-sans selection:bg-indigo-500/30 relative overflow-x-clip pb-24 md:pb-12">
       {/* Visual Mesh Gradients */}
       <div className="absolute top-[-15%] left-[-15%] w-[600px] h-[600px] bg-indigo-900/20 rounded-full blur-[140px] pointer-events-none"></div>
       <div className="absolute bottom-[10%] right-[-15%] w-[600px] h-[600px] bg-emerald-900/10 rounded-full blur-[150px] pointer-events-none"></div>
@@ -2364,7 +2364,7 @@ export default function App() {
       </nav>
 
       {/* Main Dynamic Viewport */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-[calc(4.5rem+env(safe-area-inset-top))] md:pt-24 pb-8 relative z-10">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-[calc(4.5rem+env(safe-area-inset-top))] md:pt-24 pb-8 relative">
         
         {/* VIEW 1: Overview Dashboard */}
         {currentPage === "dashboard" && (
@@ -2671,7 +2671,7 @@ export default function App() {
       </main>
       
       {/* Footer credits */}
-      <footer className="bg-[#090d16] border-t border-white/5 mt-24 py-8 relative z-10">
+      <footer className="bg-[#090d16] border-t border-white/5 mt-24 py-8 relative z-0">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-2">
           <p className="text-[11px] font-bold text-slate-500 uppercase tracking-widest">
             ระบบบันทึกรายรับรายจ่าย อัจฉริยะ (AI-Powered Budgeting Ledger)
@@ -2683,7 +2683,7 @@ export default function App() {
       </footer>
 
       {showFirebaseErrorDetail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/70 backdrop-blur-md">
           <div className="bg-[#0f172a] border border-white/10 rounded-2xl max-w-md w-full p-6 shadow-2xl relative max-h-[90vh] flex flex-col overflow-hidden">
             <div className="shrink-0">
               <h3 className="text-lg font-bold text-white mb-2 flex items-center gap-2">
@@ -2723,7 +2723,7 @@ export default function App() {
       )}
 
       {showShortcutsHelp && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
           <div className="bg-[#131926] border border-white/10 rounded-2xl max-w-md w-full shadow-2xl p-6 relative">
             <button
               onClick={() => setShowShortcutsHelp(false)}

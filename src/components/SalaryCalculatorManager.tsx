@@ -205,10 +205,13 @@ export interface QuickSummaryData {
   otMealDaysInput: number;
   nightShiftDaysInput: number;
   kpiAllowanceInput: number;
+  housingAllowanceInput?: number;
   positionAllowanceInput: number;
   otherIncomeInput: number;
+  annualBonusInput?: number;
   studentLoanInput: number;
   socialSecurityInput: number;
+  updatedAt?: string;
 }
 
 export interface RecordedPeriodStatus {
@@ -522,10 +525,12 @@ export default function SalaryCalculatorManager({
     return `${selectedMonth}_${isDecember ? decemberPeriod : "full"}`;
   }, [selectedMonth, isDecember, decemberPeriod]);
 
-  // Direct monthly overrides for KPI, Position, Other Income, Student Loan, Social Security
+  // Direct monthly overrides for KPI, Housing, Position, Other Income, Bonus, Student Loan, Social Security
   const [kpiAllowanceInput, setKpiAllowanceInput] = useState<number>(config.kpiAllowanceMonthly);
+  const [housingAllowanceInput, setHousingAllowanceInput] = useState<number>(config.housingAllowanceMonthly);
   const [positionAllowanceInput, setPositionAllowanceInput] = useState<number>(config.positionAllowanceMonthly);
   const [otherIncomeInput, setOtherIncomeInput] = useState<number>(config.otherIncomeMonthly);
+  const [annualBonusInput, setAnnualBonusInput] = useState<number>(config.annualBonus);
 
   const [studentLoanInput, setStudentLoanInput] = useState<number>(config.studentLoanDeduction);
   const [socialSecurityInput, setSocialSecurityInput] = useState<number>(750);
@@ -606,15 +611,23 @@ export default function SalaryCalculatorManager({
     salaryRecorded: false,
     mealRecorded: false,
   });
+  const [recordWarning, setRecordWarning] = useState<string | null>(null);
+  const [duplicateRecordConfirm, setDuplicateRecordConfirm] = useState<"salary" | "meal" | null>(null);
+  const hasSavedQuickForPeriodRef = useRef<string | null>(null);
+  const loadedQuickPeriodRef = useRef<string | null>(null);
+  const isQuickInputsDirtyRef = useRef<boolean>(false);
 
   // Load recordStatus and quick summary inputs from Firestore & localStorage when period changes
   useEffect(() => {
     if (!selectedMonth) return;
     let isMounted = true;
+    const activePk = periodKey;
+    loadedQuickPeriodRef.current = null;
+    isQuickInputsDirtyRef.current = false;
 
     async function fetchRecordStatus() {
-      const storageKey = `salary_record_status_${currentUser || "default"}_${periodKey}`;
-      const quickKey = `salary_quick_inputs_${currentUser || "default"}_${periodKey}`;
+      const storageKey = `salary_record_status_${currentUser || "default"}_${activePk}`;
+      const quickKey = `salary_quick_inputs_${currentUser || "default"}_${activePk}`;
       const savedLocal = localStorage.getItem(storageKey);
       let localStatus: RecordedPeriodStatus = { salaryRecorded: false, mealRecorded: false };
 
@@ -637,25 +650,39 @@ export default function SalaryCalculatorManager({
       if (currentUser) {
         const uId = currentUser.toLowerCase().trim();
         try {
-          const docRef = doc(db, "users", uId, "salary_records", periodKey);
-          const snap = await getDoc(docRef);
-          if (snap.exists() && isMounted) {
-            const cloudData = snap.data() as RecordedPeriodStatus;
+          const [recordSnap, quickSnap] = await Promise.all([
+            getDoc(doc(db, "users", uId, "salary_records", activePk)),
+            getDoc(doc(db, "users", uId, "salary_quick_inputs", activePk)),
+          ]);
+          if (recordSnap.exists() && isMounted) {
+            const cloudData = recordSnap.data() as RecordedPeriodStatus;
             if (cloudData) {
               localStatus = cloudData;
               localStorage.setItem(storageKey, JSON.stringify(cloudData));
-              if (cloudData.quickSummary) {
+              if (!savedQuick && cloudData.quickSummary) {
                 savedQuick = cloudData.quickSummary;
               }
             }
           }
+          if (quickSnap.exists() && isMounted) {
+            const cloudQuick = quickSnap.data() as QuickSummaryData;
+            if (cloudQuick) {
+              const localMs = savedQuick?.updatedAt ? Date.parse(savedQuick.updatedAt) : 0;
+              const cloudMs = cloudQuick.updatedAt ? Date.parse(cloudQuick.updatedAt) : 0;
+              if (!savedQuick || cloudMs >= localMs) {
+                savedQuick = cloudQuick;
+                localStorage.setItem(quickKey, JSON.stringify(cloudQuick));
+              }
+            }
+          }
         } catch (e) {
-          console.error("Error fetching salary_records from Firestore:", e);
+          console.error("Error fetching salary_records / salary_quick_inputs from Firestore:", e);
         }
       }
 
       if (isMounted) {
         setRecordStatus(localStatus);
+        hasSavedQuickForPeriodRef.current = savedQuick ? activePk : null;
         if (savedQuick) {
           if (typeof savedQuick.workDaysInput === "number") setWorkDaysInput(savedQuick.workDaysInput);
           if (typeof savedQuick.ot15HoursInput === "number") setOt15HoursInput(savedQuick.ot15HoursInput);
@@ -664,11 +691,14 @@ export default function SalaryCalculatorManager({
           if (typeof savedQuick.otMealDaysInput === "number") setOtMealDaysInput(savedQuick.otMealDaysInput);
           if (typeof savedQuick.nightShiftDaysInput === "number") setNightShiftDaysInput(savedQuick.nightShiftDaysInput);
           if (typeof savedQuick.kpiAllowanceInput === "number") setKpiAllowanceInput(savedQuick.kpiAllowanceInput);
+          if (typeof savedQuick.housingAllowanceInput === "number") setHousingAllowanceInput(savedQuick.housingAllowanceInput);
           if (typeof savedQuick.positionAllowanceInput === "number") setPositionAllowanceInput(savedQuick.positionAllowanceInput);
           if (typeof savedQuick.otherIncomeInput === "number") setOtherIncomeInput(savedQuick.otherIncomeInput);
+          if (typeof savedQuick.annualBonusInput === "number") setAnnualBonusInput(savedQuick.annualBonusInput);
           if (typeof savedQuick.studentLoanInput === "number") setStudentLoanInput(savedQuick.studentLoanInput);
           if (typeof savedQuick.socialSecurityInput === "number") setSocialSecurityInput(savedQuick.socialSecurityInput);
         }
+        loadedQuickPeriodRef.current = activePk;
       }
     }
 
@@ -2308,20 +2338,85 @@ export default function SalaryCalculatorManager({
     decemberPeriod,
   ]);
 
-  // Sync direct monthly inputs when config or period changes
+  // Sync direct monthly inputs from config ONLY when no saved override exists for this period
   useEffect(() => {
+    if (isQuickInputsDirtyRef.current || hasSavedQuickForPeriodRef.current === periodKey) {
+      return;
+    }
     setKpiAllowanceInput(config.kpiAllowanceMonthly);
+    setHousingAllowanceInput(config.housingAllowanceMonthly);
     setPositionAllowanceInput(config.positionAllowanceMonthly);
     setOtherIncomeInput(config.otherIncomeMonthly);
+    setAnnualBonusInput(config.annualBonus);
     setStudentLoanInput(config.studentLoanDeduction);
     setSocialSecurityInput(defaultSocialSecurity);
   }, [
     config.kpiAllowanceMonthly,
+    config.housingAllowanceMonthly,
     config.positionAllowanceMonthly,
     config.otherIncomeMonthly,
+    config.annualBonus,
     config.studentLoanDeduction,
     defaultSocialSecurity,
     periodKey,
+  ]);
+
+  // Debounced auto-save of edited direct monthly inputs to localStorage & Firestore
+  useEffect(() => {
+    if (!selectedMonth || loadedQuickPeriodRef.current !== periodKey || !isQuickInputsDirtyRef.current) {
+      return;
+    }
+    const targetPk = periodKey;
+    const quickKey = `salary_quick_inputs_${currentUser || "default"}_${targetPk}`;
+    const timer = setTimeout(async () => {
+      const payload: QuickSummaryData = {
+        workDaysInput,
+        ot15HoursInput,
+        ot10HoursInput,
+        ot30HoursInput,
+        otMealDaysInput,
+        nightShiftDaysInput,
+        kpiAllowanceInput,
+        housingAllowanceInput,
+        positionAllowanceInput,
+        otherIncomeInput,
+        annualBonusInput,
+        studentLoanInput,
+        socialSecurityInput,
+        updatedAt: new Date().toISOString(),
+      };
+      hasSavedQuickForPeriodRef.current = targetPk;
+      localStorage.setItem(quickKey, JSON.stringify(payload));
+      if (currentUser) {
+        try {
+          const uId = currentUser.toLowerCase().trim();
+          await setDoc(doc(db, "users", uId, "salary_quick_inputs", targetPk), cleanObjectForFirestore(payload), { merge: true });
+          isQuickInputsDirtyRef.current = false;
+        } catch (e) {
+          console.error("Error auto-saving salary_quick_inputs:", e);
+        }
+      } else {
+        isQuickInputsDirtyRef.current = false;
+      }
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [
+    selectedMonth,
+    periodKey,
+    currentUser,
+    workDaysInput,
+    ot15HoursInput,
+    ot10HoursInput,
+    ot30HoursInput,
+    otMealDaysInput,
+    nightShiftDaysInput,
+    kpiAllowanceInput,
+    housingAllowanceInput,
+    positionAllowanceInput,
+    otherIncomeInput,
+    annualBonusInput,
+    studentLoanInput,
+    socialSecurityInput,
   ]);
 
   // Main Salary Calculations
@@ -2364,9 +2459,9 @@ export default function SalaryCalculatorManager({
 
     const separateMealPay = config.separateMealPay !== false;
 
-    // Monthly fixed allowances (หรือให้กรอกเพิ่มเองสำหรับ KPI, ค่าตำแหน่ง และ รายได้เพิ่มเติมอื่นๆ)
+    // Monthly fixed allowances (หรือให้กรอกเพิ่มเองสำหรับ KPI, ค่าที่พัก, ค่าตำแหน่ง และ รายได้เพิ่มเติมอื่นๆ)
     const kpiPay = (isDecember && decemberPeriod === "p2") ? 0 : kpiAllowanceInput;
-    const housingPay = (isDecember && decemberPeriod === "p2") ? 0 : config.housingAllowanceMonthly;
+    const housingPay = (isDecember && decemberPeriod === "p2") ? 0 : housingAllowanceInput;
     const positionPay = (isDecember && decemberPeriod === "p2") ? 0 : positionAllowanceInput;
     const otherIncomePay = (isDecember && decemberPeriod === "p2") ? 0 : otherIncomeInput;
 
@@ -2380,7 +2475,7 @@ export default function SalaryCalculatorManager({
     // December Bonus: Paid in December Period 1 or Full month
     let bonusPay = 0;
     if (isDecember && (decemberPeriod === "p1" || decemberPeriod === "full")) {
-      bonusPay = config.annualBonus;
+      bonusPay = annualBonusInput;
     }
 
     // Dynamic Custom Earnings and Deductions
@@ -2473,8 +2568,10 @@ export default function SalaryCalculatorManager({
     customDeductions,
     effectiveBaseSalary,
     kpiAllowanceInput,
+    housingAllowanceInput,
     positionAllowanceInput,
     otherIncomeInput,
+    annualBonusInput,
     studentLoanInput,
     socialSecurityInput,
   ]);
@@ -2825,10 +2922,11 @@ export default function SalaryCalculatorManager({
   }, [actualSalaryReceived, calculatedNetSalary]);
 
   // Handle Recording Net Salary Transaction to Wallet
-  const handleRecordSalaryToWallet = async (targetWalletId?: string) => {
+  const handleRecordSalaryToWallet = async (targetWalletId?: string, skipDuplicateCheck?: boolean) => {
+    setRecordWarning(null);
     const wId = targetWalletId || selectedWalletId;
     if (!wId) {
-      alert("กรุณาเลือกกระเป๋าเงินสำหรับรับเงินเดือน");
+      setRecordWarning("กรุณาเลือกกระเป๋าเงินสำหรับรับเงินเดือนก่อนกดบันทึก");
       return;
     }
 
@@ -2846,26 +2944,60 @@ export default function SalaryCalculatorManager({
       ? `ได้รับมากกว่ายอดคำนวณ +฿${diff.toLocaleString()} บาท`
       : `ได้รับน้อยกว่ายอดคำนวณ -฿${Math.abs(diff).toLocaleString()} บาท`;
 
-    // Duplicate recording check
-    if (isSalaryAlreadyRecorded) {
-      const timeStr = recordStatus.salaryRecordedAt ? ` (บันทึกเมื่อ ${recordStatus.salaryRecordedAt})` : "";
-      const confirmMsg = `⚠️ ระบบตรวจพบว่า "เงินเดือนสุทธิ" สำหรับ ${selectedMonth} (${periodLabel}) ได้ถูกบันทึกเรียบร้อยแล้ว${timeStr}!\n\nคุณแน่ใจหรือไม่ว่าต้องการบันทึกเงินเดือนสุทธิซ้ำอีกครั้ง?`;
-      if (!window.confirm(confirmMsg)) {
-        return;
-      }
+    // Duplicate recording check via in-app modal (works inside sandboxed iframes)
+    if (isSalaryAlreadyRecorded && !skipDuplicateCheck) {
+      setDuplicateRecordConfirm("salary");
+      return;
     }
 
-    const noteText = `[ระบบคำนวณเงินเดือน ${selectedMonth} ${periodLabel}]
-• เงินเดือนสุทธิ (ตามคำนวณ): ฿${calculatedNet.toLocaleString()}
-• เงินที่ได้รับจริง (โอนเข้าบัญชี): ฿${actualAmt.toLocaleString()}
-• หมายเหตุส่วนต่าง: ${diffNoteStr}
-----------------------------------------
-• ฐานเงินเดือน/ค่าแรง: ฿${calcResults.periodBaseSalary.toLocaleString(undefined, { maximumFractionDigits: 2 })}
-• รวม OT: ฿${calcResults.totalOTPay.toLocaleString()} (OT 1.5 = ${ot15HoursInput}ชม., OT 3.0 = ${ot30HoursInput}ชม.)
-• ค่าเดินทาง: ฿${calcResults.travelPay.toLocaleString()} ${calcResults.separateMealPay ? "(ค่าข้าวแยกเข้าบัตรพนักงาน ฿" + calcResults.mealPay.toLocaleString() + ")" : `• ค่าข้าว: ฿${calcResults.mealPay.toLocaleString()}`}
-• เบี้ยขยัน/วุฒิ/จุดพิเศษ/อายุงาน: ฿${(calcResults.diligentPay + calcResults.certificatePay + calcResults.specialDutyPay + calcResults.seniorityPay + calcResults.vacationRefundPay).toLocaleString()}
-• ค่ากะ & สวัสดิการ: ฿${(calcResults.nightShiftPay + calcResults.kpiPay + calcResults.housingPay + calcResults.positionPay + calcResults.otherIncomePay).toLocaleString()}
-${customEarnings.length > 0 ? `• รายการรับเพิ่มเติม: ${customEarnings.map((e) => `${e.name} (+฿${e.amount})`).join(", ")}\n` : ""}${calcResults.bonusPay > 0 ? `• โบนัสประจำปี: ฿${calcResults.bonusPay.toLocaleString()}\n` : ""}• รายการหัก: -฿${calcResults.totalDeductions.toLocaleString()} (กยศ ฿${calcResults.studentLoan}, ประกันสังคม ฿${calcResults.socialSecurity}${customDeductions.length > 0 ? `, หักเพิ่มเติม: ${customDeductions.map((d) => `${d.name} -฿${d.amount}`).join(", ")}` : ""})`;
+    const specialTotal =
+      calcResults.diligentPay +
+      calcResults.certificatePay +
+      calcResults.specialDutyPay +
+      calcResults.seniorityPay +
+      calcResults.vacationRefundPay;
+
+    const noteLines = [
+      `[ระบบคำนวณเงินเดือน ${selectedMonth} ${periodLabel}]`,
+      `• เงินเดือนสุทธิ (ตามคำนวณ): ฿${calculatedNet.toLocaleString()}`,
+      `• เงินที่ได้รับจริง (โอนเข้าบัญชี): ฿${actualAmt.toLocaleString()}`,
+      `• หมายเหตุส่วนต่าง: ${diffNoteStr}`,
+      `----------------------------------------`,
+      `• ฐานเงินเดือน/ค่าแรง: ฿${calcResults.periodBaseSalary.toLocaleString(undefined, { maximumFractionDigits: 2 })}`,
+      `• รวม OT: ฿${calcResults.totalOTPay.toLocaleString()} (OT 1.0 = ${ot10HoursInput}ชม., OT 1.5 = ${ot15HoursInput}ชม., OT 3.0 = ${ot30HoursInput}ชม.)`,
+      `• ค่าเดินทาง: ฿${calcResults.travelPay.toLocaleString()} ${calcResults.separateMealPay ? `(ค่าข้าวแยกเข้าบัตรพนักงาน ฿${calcResults.mealPay.toLocaleString()})` : `• ค่าข้าว: ฿${calcResults.mealPay.toLocaleString()}`}`,
+    ];
+    if (calcResults.otMealPay > 0) {
+      noteLines.push(`• ค่าข้าว OT: ฿${calcResults.otMealPay.toLocaleString()} (${otMealDaysInput} วัน)`);
+    }
+    if (calcResults.nightShiftPay > 0) {
+      noteLines.push(`• ค่ากะ: ฿${calcResults.nightShiftPay.toLocaleString()} (${nightShiftDaysInput} วัน)`);
+    }
+    if (calcResults.kpiPay > 0) {
+      noteLines.push(`• ค่า KPI ประจำเดือน: ฿${calcResults.kpiPay.toLocaleString()}`);
+    }
+    if (calcResults.housingPay > 0) {
+      noteLines.push(`• ค่าที่พัก: ฿${calcResults.housingPay.toLocaleString()}`);
+    }
+    if (calcResults.positionPay > 0) {
+      noteLines.push(`• ค่าตำแหน่ง: ฿${calcResults.positionPay.toLocaleString()}`);
+    }
+    if (calcResults.otherIncomePay > 0) {
+      noteLines.push(`• รายได้เพิ่มเติมอื่นๆ: ฿${calcResults.otherIncomePay.toLocaleString()}`);
+    }
+    if (specialTotal > 0) {
+      noteLines.push(`• เบี้ยขยัน/วุฒิ/จุดพิเศษ/อายุงาน/พักร้อนคืนเงิน: ฿${specialTotal.toLocaleString()}`);
+    }
+    if (customEarnings.length > 0) {
+      noteLines.push(`• รายการรับเพิ่มเติม: ${customEarnings.map((e) => `${e.name} (+฿${e.amount})`).join(", ")}`);
+    }
+    if (calcResults.bonusPay > 0) {
+      noteLines.push(`• โบนัสประจำปี (ธ.ค.): ฿${calcResults.bonusPay.toLocaleString()}`);
+    }
+    noteLines.push(
+      `• รายการหัก: -฿${calcResults.totalDeductions.toLocaleString()} (กยศ ฿${calcResults.studentLoan}, ประกันสังคม ฿${calcResults.socialSecurity}${customDeductions.length > 0 ? `, หักเพิ่มเติม: ${customDeductions.map((d) => `${d.name} -฿${d.amount}`).join(", ")}` : ""})`
+    );
+    const noteText = noteLines.join("\n");
 
     const paydayDate = currentPaydayInfo?.dateStr || new Date().toISOString().split("T")[0];
 
@@ -2888,10 +3020,13 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
       otMealDaysInput,
       nightShiftDaysInput,
       kpiAllowanceInput,
+      housingAllowanceInput,
       positionAllowanceInput,
       otherIncomeInput,
+      annualBonusInput,
       studentLoanInput,
       socialSecurityInput,
+      updatedAt: new Date().toISOString(),
     };
 
     const updatedStatus: RecordedPeriodStatus = {
@@ -2902,6 +3037,8 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
       quickSummary: currentQuickSummary,
     };
 
+    hasSavedQuickForPeriodRef.current = periodKey;
+    isQuickInputsDirtyRef.current = false;
     setRecordStatus(updatedStatus);
     const storageKey = `salary_record_status_${currentUser || "default"}_${periodKey}`;
     localStorage.setItem(storageKey, JSON.stringify(updatedStatus));
@@ -2924,15 +3061,16 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
   };
 
   // Handle Recording Meal Allowance Transaction (Card Wallet / Food Card)
-  const handleRecordMealToWallet = async (targetWalletId?: string) => {
+  const handleRecordMealToWallet = async (targetWalletId?: string, skipDuplicateCheck?: boolean) => {
+    setRecordWarning(null);
     const wId = targetWalletId || selectedMealWalletId;
     if (!wId) {
-      alert("กรุณาเลือกกระเป๋าเงิน/บัตรพนักงานสำหรับรับค่าข้าว");
+      setRecordWarning("กรุณาเลือกกระเป๋าเงิน/บัตรพนักงานสำหรับรับค่าข้าวก่อนกดบันทึก");
       return;
     }
 
     if (calcResults.mealPay <= 0) {
-      alert("ไม่มียอดค่าข้าวสำหรับบันทึกในงวดนี้");
+      setRecordWarning("ไม่มียอดค่าข้าวสำหรับบันทึกในงวดนี้");
       return;
     }
 
@@ -2940,13 +3078,10 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
       ? (decemberPeriod === "p1" ? "งวดที่ 1" : decemberPeriod === "p2" ? "งวดที่ 2" : "เต็มเดือน")
       : "ประจำเดือน";
 
-    // Duplicate recording check
-    if (isMealAlreadyRecorded) {
-      const timeStr = recordStatus.mealRecordedAt ? ` (บันทึกเมื่อ ${recordStatus.mealRecordedAt})` : "";
-      const confirmMsg = `⚠️ ระบบตรวจพบว่า "ค่าข้าวเข้าบัตรพนักงาน" สำหรับ ${selectedMonth} (${periodLabel}) ได้ถูกบันทึกเรียบร้อยแล้ว${timeStr}!\n\nคุณแน่ใจหรือไม่ว่าต้องการบันทึกค่าข้าวเข้าบัตรซ้ำอีกครั้ง?`;
-      if (!window.confirm(confirmMsg)) {
-        return;
-      }
+    // Duplicate recording check via in-app modal (works inside sandboxed iframes)
+    if (isMealAlreadyRecorded && !skipDuplicateCheck) {
+      setDuplicateRecordConfirm("meal");
+      return;
     }
 
     const noteText = `[สิทธิสวัสดิการค่าข้าวเข้าบัตรพนักงาน ${selectedMonth} (${periodLabel})]
@@ -3425,14 +3560,28 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                       <input
                         type="number"
                         value={kpiAllowanceInput}
-                        onChange={(e) => setKpiAllowanceInput(Number(e.target.value))}
+                        onChange={(e) => {
+                          isQuickInputsDirtyRef.current = true;
+                          setKpiAllowanceInput(e.target.value === "" ? 0 : Number(e.target.value));
+                        }}
                         className="w-24 px-2 py-0.5 bg-[#1e293b] border border-white/20 rounded-lg text-emerald-300 font-bold text-xs text-right focus:outline-hidden focus:border-emerald-400"
                       />
                     </div>
                   </div>
-                  <div className="flex justify-between text-slate-300">
+                  <div className="flex justify-between text-slate-300 items-center">
                     <span>ค่าที่พัก:</span>
-                    <span className="font-bold text-white">฿{calcResults.housingPay.toLocaleString()}</span>
+                    <div className="flex items-center gap-1">
+                      <span className="text-[10px] text-slate-400">฿</span>
+                      <input
+                        type="number"
+                        value={housingAllowanceInput}
+                        onChange={(e) => {
+                          isQuickInputsDirtyRef.current = true;
+                          setHousingAllowanceInput(e.target.value === "" ? 0 : Number(e.target.value));
+                        }}
+                        className="w-24 px-2 py-0.5 bg-[#1e293b] border border-white/20 rounded-lg text-emerald-300 font-bold text-xs text-right focus:outline-hidden focus:border-emerald-400"
+                      />
+                    </div>
                   </div>
                   <div className="flex justify-between text-slate-300 items-center">
                     <span>ค่าตำแหน่ง:</span>
@@ -3441,7 +3590,10 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                       <input
                         type="number"
                         value={positionAllowanceInput}
-                        onChange={(e) => setPositionAllowanceInput(Number(e.target.value))}
+                        onChange={(e) => {
+                          isQuickInputsDirtyRef.current = true;
+                          setPositionAllowanceInput(e.target.value === "" ? 0 : Number(e.target.value));
+                        }}
                         className="w-24 px-2 py-0.5 bg-[#1e293b] border border-white/20 rounded-lg text-emerald-300 font-bold text-xs text-right focus:outline-hidden focus:border-emerald-400"
                       />
                     </div>
@@ -3453,15 +3605,29 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                       <input
                         type="number"
                         value={otherIncomeInput}
-                        onChange={(e) => setOtherIncomeInput(Number(e.target.value))}
+                        onChange={(e) => {
+                          isQuickInputsDirtyRef.current = true;
+                          setOtherIncomeInput(e.target.value === "" ? 0 : Number(e.target.value));
+                        }}
                         className="w-24 px-2 py-0.5 bg-[#1e293b] border border-white/20 rounded-lg text-emerald-300 font-bold text-xs text-right focus:outline-hidden focus:border-emerald-400"
                       />
                     </div>
                   </div>
-                  {calcResults.bonusPay > 0 && (
-                    <div className="flex justify-between text-amber-300 font-bold pt-1 border-t border-amber-500/20">
+                  {(isDecember && (decemberPeriod === "p1" || decemberPeriod === "full")) && (
+                    <div className="flex justify-between text-amber-300 font-bold pt-1 border-t border-amber-500/20 items-center">
                       <span>โบนัสประจำปี (ธ.ค.):</span>
-                      <span>฿{calcResults.bonusPay.toLocaleString()}</span>
+                      <div className="flex items-center gap-1">
+                        <span className="text-[10px] text-amber-400/80">฿</span>
+                        <input
+                          type="number"
+                          value={annualBonusInput}
+                          onChange={(e) => {
+                            isQuickInputsDirtyRef.current = true;
+                            setAnnualBonusInput(e.target.value === "" ? 0 : Number(e.target.value));
+                          }}
+                          className="w-24 px-2 py-0.5 bg-[#1e293b] border border-amber-500/35 rounded-lg text-amber-300 font-bold text-xs text-right focus:outline-hidden focus:border-amber-400"
+                        />
+                      </div>
                     </div>
                   )}
                 </div>
@@ -3621,7 +3787,10 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                       <input
                         type="number"
                         value={studentLoanInput}
-                        onChange={(e) => setStudentLoanInput(Number(e.target.value))}
+                        onChange={(e) => {
+                          isQuickInputsDirtyRef.current = true;
+                          setStudentLoanInput(e.target.value === "" ? 0 : Number(e.target.value));
+                        }}
                         className="w-24 px-2 py-0.5 bg-[#1e293b] border border-white/20 rounded-lg text-rose-300 font-bold text-xs text-right focus:outline-hidden focus:border-rose-400"
                       />
                     </div>
@@ -3633,7 +3802,10 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                       <input
                         type="number"
                         value={socialSecurityInput}
-                        onChange={(e) => setSocialSecurityInput(Number(e.target.value))}
+                        onChange={(e) => {
+                          isQuickInputsDirtyRef.current = true;
+                          setSocialSecurityInput(e.target.value === "" ? 0 : Number(e.target.value));
+                        }}
                         className="w-24 px-2 py-0.5 bg-[#1e293b] border border-white/20 rounded-lg text-rose-300 font-bold text-xs text-right focus:outline-hidden focus:border-rose-400"
                       />
                     </div>
@@ -4060,6 +4232,18 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                 </div>
 
                 {/* Feedback Alerts */}
+                {recordWarning && (
+                  <div role="alert" className="p-2.5 bg-rose-500/20 border border-rose-500/35 rounded-xl text-rose-200 text-xs font-bold flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5">
+                      <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                      {recordWarning}
+                    </span>
+                    <button type="button" onClick={() => setRecordWarning(null)} className="opacity-75 hover:opacity-100 cursor-pointer">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
                 {recordedSuccess && (
                   <div className="p-2.5 bg-emerald-500/20 border border-emerald-500/30 rounded-xl text-emerald-300 text-xs font-bold text-center animate-fade-in flex items-center justify-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400" />
@@ -5673,8 +5857,8 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
 
       {/* CONFIGURATION MODAL */}
       {showConfigModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-[#111827] border border-white/10 rounded-3xl p-6 max-w-3xl w-full max-h-[90vh] overflow-y-auto space-y-6 shadow-2xl animate-fade-in">
+        <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-md flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] sm:p-4">
+          <div className="bg-[#111827] border border-white/10 rounded-3xl p-4 sm:p-6 max-w-3xl w-full max-h-[calc(100dvh-2rem)] overflow-y-auto space-y-6 shadow-2xl animate-fade-in">
             <div className="flex justify-between items-center border-b border-white/10 pb-4">
               <h3 className="text-lg font-bold text-white flex items-center gap-2">
                 <Settings className="w-5 h-5 text-indigo-400" />
@@ -6369,6 +6553,69 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Duplicate Salary / Meal Record Confirmation Modal (replaces window.confirm for iframe compatibility) */}
+      {duplicateRecordConfirm && (
+        <div
+          className="fixed inset-0 z-[120] bg-black/75 backdrop-blur-sm flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] sm:p-4"
+          onClick={() => setDuplicateRecordConfirm(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-[#162032] border border-white/15 rounded-3xl p-5 shadow-2xl space-y-4"
+          >
+            <h4 className="text-sm font-bold text-white flex items-center gap-2">
+              <AlertCircle className="w-5 h-5 text-amber-400 shrink-0" />
+              <span>
+                {duplicateRecordConfirm === "salary"
+                  ? "ยืนยันการบันทึกเงินเดือนสุทธิซ้ำ"
+                  : "ยืนยันการบันทึกค่าข้าวเข้าบัตรซ้ำ"}
+              </span>
+            </h4>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              ระบบพบว่ารายการ{" "}
+              <strong className="text-white">
+                {duplicateRecordConfirm === "salary" ? "เงินเดือนสุทธิ" : "ค่าข้าวเข้าบัตรพนักงาน"}
+              </strong>{" "}
+              สำหรับ <strong className="text-white">{selectedMonth}</strong> ได้ถูกบันทึกไว้แล้ว
+              {duplicateRecordConfirm === "salary" && recordStatus.salaryRecordedAt
+                ? ` (${recordStatus.salaryRecordedAt})`
+                : duplicateRecordConfirm === "meal" && recordStatus.mealRecordedAt
+                ? ` (${recordStatus.mealRecordedAt})`
+                : ""}{" "}
+              ต้องการบันทึกบิลใหม่พร้อมข้อมูลล่าสุดซ้ำอีกครั้งหรือไม่?
+            </p>
+            <div className="flex justify-end gap-2 pt-2 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => setDuplicateRecordConfirm(null)}
+                className="px-4 py-2 bg-white/10 hover:bg-white/15 text-slate-300 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = duplicateRecordConfirm;
+                  setDuplicateRecordConfirm(null);
+                  if (target === "salary") {
+                    handleRecordSalaryToWallet(undefined, true);
+                  } else {
+                    handleRecordMealToWallet(undefined, true);
+                  }
+                }}
+                className={`px-4 py-2 text-white rounded-xl text-xs font-bold cursor-pointer ${
+                  duplicateRecordConfirm === "salary"
+                    ? "bg-emerald-600 hover:bg-emerald-500"
+                    : "bg-amber-600 hover:bg-amber-500"
+                }`}
+              >
+                ยืนยันบันทึก
+              </button>
+            </div>
           </div>
         </div>
       )}

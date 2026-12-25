@@ -1359,7 +1359,7 @@ export default function AITokenManager({ currentUser }: AITokenManagerProps) {
 
       {/* PIN VERIFICATION MODAL TO RE-VIEW EXISTING TOKEN */}
       {revealModalToken && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-sm flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] sm:p-4">
           <div className="w-full max-w-md bg-[#0f172a] border border-white/15 rounded-3xl p-6 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5">

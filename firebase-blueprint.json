@@ -183,6 +183,39 @@
       }
     },
     {
+      "name": "salary_records",
+      "description": "Recorded salary and meal payout status per month and period",
+      "fields": {
+        "salaryRecorded": "boolean",
+        "salaryRecordedAt": "string",
+        "salaryAmount": "number",
+        "mealRecorded": "boolean",
+        "mealRecordedAt": "string",
+        "mealAmount": "number",
+        "quickSummary": "object"
+      }
+    },
+    {
+      "name": "salary_quick_inputs",
+      "description": "Per-period salary calculation input overrides (allowances, housing, annual bonus, deductions, OT inputs)",
+      "fields": {
+        "workDaysInput": "number",
+        "ot15HoursInput": "number",
+        "ot10HoursInput": "number",
+        "ot30HoursInput": "number",
+        "otMealDaysInput": "number",
+        "nightShiftDaysInput": "number",
+        "kpiAllowanceInput": "number",
+        "housingAllowanceInput": "number",
+        "positionAllowanceInput": "number",
+        "otherIncomeInput": "number",
+        "annualBonusInput": "number",
+        "studentLoanInput": "number",
+        "socialSecurityInput": "number",
+        "updatedAt": "string"
+      }
+    },
+    {
       "name": "ai_tokens",
       "description": "External AI access tokens (hashed) stored under each user",
       "fields": {

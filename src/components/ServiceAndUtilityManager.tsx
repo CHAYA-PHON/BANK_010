@@ -2548,8 +2548,8 @@ export default function ServiceAndUtilityManager({
 
       {/* 1. Utility Bill Modal */}
       {showBillModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
-          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-lg w-full shadow-2xl relative max-h-[90vh] flex flex-col my-auto">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
+          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-lg w-full shadow-2xl relative max-h-[calc(100dvh-2rem)] flex flex-col my-auto">
             <div className="flex items-center justify-between p-4 sm:p-5 pb-3 border-b border-white/10 shrink-0">
               <h3 className="font-extrabold text-base sm:text-lg text-white flex items-center gap-2">
                 {billType === "electricity" ? <Zap className="w-5 h-5 text-amber-400" /> : <Droplet className="w-5 h-5 text-cyan-400" />}
@@ -2806,8 +2806,8 @@ export default function ServiceAndUtilityManager({
 
       {/* 2. Vehicle Add/Edit Modal */}
       {showVehicleModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
-          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-md w-full shadow-2xl relative max-h-[90vh] flex flex-col my-auto">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
+          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-md w-full shadow-2xl relative max-h-[calc(100dvh-2rem)] flex flex-col my-auto">
             <div className="flex items-center justify-between p-4 sm:p-5 pb-3 border-b border-white/10 shrink-0">
               <h3 className="font-extrabold text-base sm:text-lg text-white flex items-center gap-2">
                 <Car className="w-5 h-5 text-purple-400" />
@@ -2941,7 +2941,7 @@ export default function ServiceAndUtilityManager({
 
       {/* 3. Quick Mileage Update Modal */}
       {showMileageUpdateModal && updatingVehicle && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] sm:p-4 bg-black/80 backdrop-blur-md">
           <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-sm w-full p-5 shadow-2xl relative">
             <h3 className="font-extrabold text-base text-white mb-2 flex items-center gap-2">
               <Gauge className="w-5 h-5 text-indigo-400" />
@@ -2986,8 +2986,8 @@ export default function ServiceAndUtilityManager({
 
       {/* 4. Oil Change Log Modal */}
       {showOilChangeLogModal && loggingVehicle && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
-          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-md w-full shadow-2xl relative max-h-[90vh] flex flex-col my-auto">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
+          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-md w-full shadow-2xl relative max-h-[calc(100dvh-2rem)] flex flex-col my-auto">
             <div className="flex items-center justify-between p-4 sm:p-5 pb-3 border-b border-white/10 shrink-0">
               <h3 className="font-extrabold text-base text-white flex items-center gap-2">
                 <Wrench className="w-5 h-5 text-emerald-400" />
@@ -3103,8 +3103,8 @@ export default function ServiceAndUtilityManager({
 
       {/* 5. AC Add/Edit Modal */}
       {showAcModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
-          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-md w-full shadow-2xl relative max-h-[90vh] flex flex-col my-auto">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
+          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-md w-full shadow-2xl relative max-h-[calc(100dvh-2rem)] flex flex-col my-auto">
             <div className="flex items-center justify-between p-4 sm:p-5 pb-3 border-b border-white/10 shrink-0">
               <h3 className="font-extrabold text-lg text-white flex items-center gap-2">
                 <Snowflake className="w-5 h-5 text-cyan-400" />
@@ -3212,8 +3212,8 @@ export default function ServiceAndUtilityManager({
 
       {/* 6. AC Clean Log Modal */}
       {showAcCleanLogModal && loggingAc && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
-          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-md w-full shadow-2xl relative max-h-[90vh] flex flex-col my-auto">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
+          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-md w-full shadow-2xl relative max-h-[calc(100dvh-2rem)] flex flex-col my-auto">
             <div className="flex items-center justify-between p-4 sm:p-5 pb-3 border-b border-white/10 shrink-0">
               <h3 className="font-extrabold text-base text-white flex items-center gap-2">
                 <Snowflake className="w-5 h-5 text-teal-400" />
@@ -3315,8 +3315,8 @@ export default function ServiceAndUtilityManager({
 
       {/* 7. Fuel Log Modal */}
       {showFuelLogModal && fuelingVehicle && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
-          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-md w-full shadow-2xl relative max-h-[90vh] flex flex-col my-auto">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
+          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-md w-full shadow-2xl relative max-h-[calc(100dvh-2rem)] flex flex-col my-auto">
             <div className="flex items-center justify-between p-4 sm:p-5 pb-3 border-b border-white/10 shrink-0">
               <h3 className="font-extrabold text-base text-white flex items-center gap-2">
                 <Fuel className="w-5 h-5 text-amber-400" />
@@ -3536,8 +3536,8 @@ export default function ServiceAndUtilityManager({
 
       {/* Record Maintenance Log Modal */}
       {showMaintenanceModal && maintainingVehicle && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
-          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-md w-full shadow-2xl relative max-h-[90vh] flex flex-col my-auto">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
+          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-md w-full shadow-2xl relative max-h-[calc(100dvh-2rem)] flex flex-col my-auto">
             <div className="flex items-center justify-between p-4 sm:p-5 pb-3 border-b border-white/10 shrink-0">
               <h3 className="font-extrabold text-base text-white flex items-center gap-2">
                 <Wrench className="w-5 h-5 text-purple-400" />
@@ -3683,8 +3683,8 @@ export default function ServiceAndUtilityManager({
 
       {/* History Viewer Modal for Vehicle */}
       {viewHistoryVehicle && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
-          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-lg w-full shadow-2xl relative max-h-[90vh] flex flex-col my-auto p-4 sm:p-5">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
+          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-lg w-full shadow-2xl relative max-h-[calc(100dvh-2rem)] flex flex-col my-auto p-4 sm:p-5">
             <div className="flex items-center justify-between pb-3 border-b border-white/10 mb-3 shrink-0">
               <h3 className="font-extrabold text-base text-white flex items-center gap-2">
                 <History className="w-5 h-5 text-indigo-400" />
@@ -3953,8 +3953,8 @@ export default function ServiceAndUtilityManager({
 
       {/* 8. History Viewer Modal for AC */}
       {viewHistoryAc && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
-          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-lg w-full shadow-2xl relative max-h-[90vh] flex flex-col my-auto p-4 sm:p-5">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] sm:p-4 bg-black/80 backdrop-blur-md overflow-hidden">
+          <div className="bg-slate-900 border border-white/15 rounded-2xl max-w-lg w-full shadow-2xl relative max-h-[calc(100dvh-2rem)] flex flex-col my-auto p-4 sm:p-5">
             <div className="flex items-center justify-between pb-3 border-b border-white/10 mb-4 shrink-0">
               <h3 className="font-extrabold text-base text-white flex items-center gap-2">
                 <History className="w-5 h-5 text-teal-400" />

@@ -1519,8 +1519,8 @@ export default function WalletManager({
 
       {/* Wallet Form Modal (Add / Edit) */}
       {isWalletModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
-          <form onSubmit={handleWalletSubmit} className="bg-[#1e293b] border border-white/15 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col max-h-[90vh] sm:max-h-[85vh]">
+        <div className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-md flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] sm:p-4">
+          <form onSubmit={handleWalletSubmit} className="bg-[#1e293b] border border-white/15 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col max-h-[calc(100dvh-2rem)] sm:max-h-[85dvh]">
             <div className="p-4 border-b border-white/10 flex justify-between items-center bg-white/5 shrink-0">
               <span className="text-sm font-bold text-white flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-indigo-400" />
@@ -1790,8 +1790,8 @@ export default function WalletManager({
 
       {/* Transfer Modal (Money movement) */}
       {isTransferModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
-          <form onSubmit={handleTransferSubmit} className="bg-[#1e293b] border border-white/15 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col max-h-[90vh] sm:max-h-[85vh]">
+        <div className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-md flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] sm:p-4">
+          <form onSubmit={handleTransferSubmit} className="bg-[#1e293b] border border-white/15 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col max-h-[calc(100dvh-2rem)] sm:max-h-[85dvh]">
             <div className="p-4 border-b border-white/10 flex justify-between items-center bg-white/5 shrink-0">
               <span className="text-sm font-bold text-white flex items-center gap-2">
                 <ArrowRightLeft className="w-4 h-4 text-indigo-400" />

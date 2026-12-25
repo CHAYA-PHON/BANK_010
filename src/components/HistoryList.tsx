@@ -297,8 +297,8 @@ export default function HistoryList({ transactions, onDelete, onEdit, wallets, c
 
       {/* Bill/Receipt image lightbox modal */}
       {viewImageUrl && (
-        <div id="image-lightbox" className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="relative max-w-lg w-full bg-[#1e293b] border border-white/15 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
+        <div id="image-lightbox" className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-md flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] sm:p-4">
+          <div className="relative max-w-lg w-full bg-[#1e293b] border border-white/15 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[calc(100dvh-2rem)]">
             <div className="p-4 border-b border-white/10 flex justify-between items-center bg-white/5 shrink-0">
               <span className="text-xs font-bold text-slate-300 flex items-center gap-1 uppercase tracking-wider">
                 🖼️ หลักฐานรูปภาพที่สแกน
