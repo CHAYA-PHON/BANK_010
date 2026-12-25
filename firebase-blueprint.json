@@ -167,7 +167,7 @@
     },
     {
       "name": "salary_daily_logs",
-      "description": "Daily attendance logs, clock-in/clock-out times, holiday swaps, OT hours, and work status per period",
+      "description": "Daily attendance logs, clock-in/clock-out times, holiday swaps, OT hours, OT request submission/transaction ID/status/time window, and work status per period",
       "fields": {
         "logs": "array",
         "updatedAt": "string"

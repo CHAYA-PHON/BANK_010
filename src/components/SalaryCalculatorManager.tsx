@@ -7,7 +7,7 @@ import {
   ChevronDown, ChevronUp, RefreshCw, Sliders, Landmark, Wallet as WalletIcon,
   Printer, ArrowUpRight, Flag, CalendarCheck, UserCheck, Star, ShieldCheck,
   FileCheck, Repeat, Loader2, CreditCard, Coins, TrendingUp, TrendingDown,
-  BarChart3, Search, ArrowUp, ArrowDown, Utensils, Info, LogIn, LogOut, X
+  BarChart3, Search, ArrowUp, ArrowDown, Utensils, Info, LogIn, LogOut, X, Send
 } from "lucide-react";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { db } from "../firebase";
@@ -25,6 +25,13 @@ import {
   DEFAULT_PERMANENT_RULES,
   calculateOtFromShift,
 } from "./salaryRulesDefaults";
+import OtRequestSection, {
+  OtRequestStoredStatus,
+  OtBatchUpdate,
+  getOtDisplayStatus,
+  OT_STATUS_META,
+  summarizeOtRequests,
+} from "./OtRequestSection";
 
 function cleanObjectForFirestore<T>(obj: T): T {
   if (obj === null || obj === undefined) return obj;
@@ -132,6 +139,11 @@ export interface DailyAttendance {
   swapReason?: string; // เหตุผลการสลับวันหยุด
   swappedFromStatus?: WorkStatus; // สถานะเดิมก่อนสลับ (สำหรับกดยกเลิกสลับ)
   shiftCode?: string; // รหัสกะการทำงาน เช่น D1, D2, N1, N2, N3
+  otRequestSubmitted?: boolean; // ยื่นขอ OT แล้วหรือยัง
+  otTransactionId?: string; // เลขที่ธุรกรรม (Transaction ID)
+  otRequestStatus?: OtRequestStoredStatus; // สถานะคำขอ OT ("approved" | "pending" | "none")
+  otStartDateTime?: string; // เริ่ม OT เช่น "2026-12-01 18:00"
+  otEndDateTime?: string; // สิ้นสุด OT เช่น "2026-12-01 21:00"
 }
 
 const getNowHHmm = () => {
@@ -490,7 +502,7 @@ export default function SalaryCalculatorManager({
   });
 
   const [showConfigModal, setShowConfigModal] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<"summary" | "daily" | "rules" | "payslip" | "annual">("summary");
+  const [activeTab, setActiveTab] = useState<"summary" | "daily" | "ot" | "rules" | "payslip" | "annual">("summary");
 
   // Selected Month & Period
   const now = new Date();
@@ -1219,6 +1231,9 @@ export default function SalaryCalculatorManager({
       score += 1;
     }
     if (item.isNightShift) score += 1;
+    if (item.otRequestSubmitted || item.otTransactionId || (item.otRequestStatus && item.otRequestStatus !== "none")) {
+      score += 3;
+    }
     if (
       item.status === "personal_leave" ||
       item.status === "sick_leave" ||
@@ -1771,6 +1786,27 @@ export default function SalaryCalculatorManager({
     setDailyLogs((prev) =>
       prev.map((row, i) => (i === idx ? { ...row, ...patch } : row))
     );
+  };
+
+  const handleApplyOtUpdates = (updates: OtBatchUpdate[], feedbackText: string) => {
+    if (updates.length === 0) return;
+    const byDate = new Map(updates.map((u) => [u.dateStr, u]));
+    isDailyLogsDirtyRef.current = true;
+    setDailyLogs((prev) =>
+      prev.map((row) => {
+        const upd = byDate.get(row.dateStr);
+        if (!upd) return row;
+        return {
+          ...row,
+          otRequestSubmitted: upd.otRequestSubmitted,
+          otTransactionId: upd.otTransactionId,
+          otRequestStatus: upd.otRequestStatus,
+          otStartDateTime: upd.otStartDateTime,
+          otEndDateTime: upd.otEndDateTime,
+        };
+      })
+    );
+    setAttendanceFeedback({ type: "success", text: feedbackText });
   };
 
   // Auto-adjust status, shift, and rounded-down OT (0.5h steps) when clock-in/out time changes
@@ -3143,6 +3179,30 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
             </button>
             <button
               type="button"
+              onClick={() => {
+                setActiveTab("ot");
+                setUseDailyLog(true);
+              }}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+                activeTab === "ot"
+                  ? "bg-indigo-600 text-white shadow-md"
+                  : "bg-white/5 text-slate-400 hover:text-white"
+              }`}
+            >
+              <Send className="w-4 h-4 text-emerald-400" />
+              <span>ยื่นขอ OT</span>
+              {(() => {
+                const { readyCount } = summarizeOtRequests(dailyLogs);
+                if (readyCount <= 0) return null;
+                return (
+                  <span className="px-1.5 py-0.5 bg-rose-500 text-white text-[10px] font-black rounded-full leading-none">
+                    {readyCount}
+                  </span>
+                );
+              })()}
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab("rules")}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
                 activeTab === "rules"
@@ -4163,9 +4223,52 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                   <Calendar className="w-3.5 h-3.5" />
                   ขอใช้ลา
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("ot")}
+                  className="px-3.5 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm whitespace-nowrap"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  ยื่นขอ OT
+                  {(() => {
+                    const { readyCount } = summarizeOtRequests(dailyLogs);
+                    if (readyCount <= 0) return null;
+                    return (
+                      <span className="px-1.5 py-0.5 bg-rose-500 text-white text-[10px] font-black rounded-full leading-none">
+                        {readyCount}
+                      </span>
+                    );
+                  })()}
+                </button>
               </div>
             </div>
           )}
+
+          {/* OT Request Status Quick Summary Strip */}
+          {dailyLogs.length > 0 && (() => {
+            const otSum = summarizeOtRequests(dailyLogs);
+            if (otSum.approvedCount === 0 && otSum.pendingCount === 0 && otSum.readyCount === 0) return null;
+            return (
+              <div className="bg-white/5 border border-white/10 rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="font-bold text-slate-300 flex items-center gap-1.5">
+                    <Send className="w-3.5 h-3.5 text-emerald-400" />
+                    สถานะยื่นขอ OT:
+                  </span>
+                  <span className="font-bold text-emerald-300">อนุมัติแล้ว : {otSum.approvedCount} รายการ</span>
+                  <span className="font-bold text-amber-300">รอนุมัติ : {otSum.pendingCount} รายการ</span>
+                  <span className="font-bold text-rose-300">รอส่งคำขอ : {otSum.readyCount} รายการ</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("ot")}
+                  className="text-[11px] font-bold text-emerald-300 hover:text-white underline underline-offset-2 cursor-pointer whitespace-nowrap"
+                >
+                  เปิดหน้ายื่นขอ OT
+                </button>
+              </div>
+            );
+          })()}
 
           {attendanceFeedback && (
             <div
@@ -4635,6 +4738,22 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
                               ⚪️ วันหยุด (ไม่ได้มาทำงาน)
                             </span>
                           )}
+                          {(() => {
+                            const otSt = getOtDisplayStatus(log);
+                            if (otSt !== "approved" && otSt !== "pending" && otSt !== "ready_to_submit") {
+                              return null;
+                            }
+                            const otMeta = OT_STATUS_META[otSt];
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab("ot")}
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap cursor-pointer ${otMeta.badgeClass}`}
+                              >
+                                OT: {otMeta.label}
+                              </button>
+                            );
+                          })()}
                         </div>
                       </td>
                     </tr>
@@ -4765,6 +4884,44 @@ ${customEarnings.length > 0 ? `• รายการรับเพิ่มเ
               </form>
             </div>
           )}
+        </div>
+      )}
+
+      {/* TAB: OT REQUEST MANAGEMENT (ยื่นขอ OT) */}
+      {activeTab === "ot" && (
+        <div className="space-y-4">
+          {attendanceFeedback && (
+            <div
+              role={attendanceFeedback.type === "error" ? "alert" : "status"}
+              className={`p-3 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 border ${
+                attendanceFeedback.type === "success"
+                  ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-200"
+                  : "bg-rose-500/15 border-rose-500/30 text-rose-200"
+              }`}
+            >
+              <span className="flex items-center gap-1.5">
+                {attendanceFeedback.type === "success" ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                )}
+                {attendanceFeedback.text}
+              </span>
+              <button
+                type="button"
+                onClick={() => setAttendanceFeedback(null)}
+                className="opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+          <OtRequestSection
+            selectedMonth={selectedMonth}
+            dailyLogs={dailyLogs}
+            workShifts={config.workShifts && config.workShifts.length > 0 ? config.workShifts : DEFAULT_WORK_SHIFTS}
+            onApplyOtUpdates={handleApplyOtUpdates}
+          />
         </div>
       )}
 
